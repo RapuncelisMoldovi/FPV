@@ -1,0 +1,914 @@
+import { spawn } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { chromium } from "@playwright/test";
+import { PerspectiveCamera, Vector3 } from "three";
+import { DRONE_PART_LABELS, DRONE_PART_LAYOUT, HARNESS_IDS, HARNESS_MARKER_HEIGHT, HARNESS_ROUTES, getHarnessHandleHome } from "../features/free-assembly/free-assembly.ts";
+import { droneTargetKey, getDroneWireDefinitions } from "./src/config/drone-wiring.ts";
+import { FLIGHT_STACKS, resolveBoardConnection } from "./src/config/flight-stacks.ts";
+
+const root = process.cwd();
+const artifacts = path.join(root, ".verification");
+await mkdir(artifacts, { recursive: true });
+const serverPath = path.join(root, "node_modules", "vite", "bin", "vite.js");
+const server = spawn(process.execPath, [serverPath, "preview", "--host", "127.0.0.1", "--port", "4173"], {
+  cwd: root,
+  stdio: "ignore",
+});
+
+let browser;
+const consoleErrors = [];
+const failedResponses = [];
+const checks = [];
+
+async function waitForServer() {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    try {
+      const response = await fetch("http://127.0.0.1:4173/");
+      if (response.ok) return;
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error("Static server did not start");
+}
+
+function check(name, condition, details = "") {
+  checks.push({ name, passed: Boolean(condition), details });
+  if (!condition) throw new Error(`Verification failed: ${name} ${details}`);
+}
+
+try {
+  await waitForServer();
+  browser = await chromium.launch({ headless: true, args: ["--use-angle=swiftshader", "--enable-webgl"] });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1 });
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  page.on("response", (response) => {
+    if (response.status() === 404) failedResponses.push(response.url());
+  });
+  await page.goto("http://127.0.0.1:4173/", { waitUntil: "networkidle" });
+  await page.getByRole("heading", { name: "Соберите комплект оборудования" }).waitFor();
+  check("Free assembly is the initial workspace", await page.getByRole("button", { name: "Свободная сборка", exact: true }).getAttribute("aria-pressed") === "true");
+  check("Soldering lesson tab is hidden", await page.getByRole("button", { name: "Урок пайки", exact: true }).count() === 0);
+  check("Only free assembly and quiz tabs remain", await page.locator(".workspace-switch button").count() === 2);
+  check("Lesson interface is not rendered", await page.locator(".lesson-layout, .mode-switch").count() === 0);
+  await page.screenshot({ path: path.join(artifacts, "01-desktop-initial.png"), fullPage: true });
+  check("Equipment setup opens before the 3D workbench", await page.locator("canvas").count() === 0);
+  check("Equipment setup has eight peripheral categories", await page.locator(".equipment-group").count() === 8);
+  await page.locator(".equipment-group").filter({ has: page.locator("legend", { hasText: "Аккумулятор" }) }).getByRole("button", { name: /CNHL Black Series/ }).click();
+  check("Equipment setup hides redundant global reset", await page.getByRole("button", { name: "Начать свободную сборку заново" }).count() === 0);
+  await page.locator(".equipment-group").filter({ has: page.locator("legend", { hasText: "Рама" }) }).getByRole("button", { name: /iFlight Nazgul5 V3/ }).click();
+  await page.locator(".equipment-group").filter({ has: page.locator("legend", { hasText: "FPV-камера" }) }).getByRole("button", { name: /Caddx Ratel 2/ }).click();
+  await page.locator(".equipment-group").filter({ has: page.locator("legend", { hasText: "Антенна VTX" }) }).getByRole("button", { name: /TrueRC Singularity/ }).click();
+  await page.locator(".equipment-group").filter({ has: page.locator("legend", { hasText: "Конденсатор" }) }).getByRole("button", { name: /1000 мкФ/ }).click();
+  check("Setup summary reflects selected equipment", (await page.locator(".equipment-summary").textContent())?.includes("Caddx Ratel 2") && (await page.locator(".equipment-summary").textContent())?.includes("iFlight Nazgul5 V3"));
+  check("No equipment setup desktop overflow", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await page.screenshot({ path: path.join(artifacts, "19-equipment-setup.png"), fullPage: true });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.screenshot({ path: path.join(artifacts, "19-equipment-setup-mobile.png"), fullPage: true });
+  const setupMobileLayout = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    viewportWidth: window.innerWidth,
+    offenders: [...document.querySelectorAll("body *")].filter((element) => element.getBoundingClientRect().right > window.innerWidth + 1).slice(0, 12).map((element) => ({ tag: element.tagName, className: element.className, right: element.getBoundingClientRect().right, width: element.getBoundingClientRect().width })),
+  }));
+  check("No equipment setup mobile overflow", setupMobileLayout.scrollWidth <= setupMobileLayout.viewportWidth, JSON.stringify(setupMobileLayout));
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.getByRole("button", { name: "Начать сборку", exact: true }).click();
+  await page.getByRole("heading", { name: "Свободная сборка FPV-дрона" }).waitFor();
+  await page.locator(".free-drone-scene .scene-poster.ready").waitFor();
+  check("Free assembly opens without lesson modes", await page.locator(".mode-switch").count() === 0 && await page.locator(".quiz-panel").count() === 0);
+  check("Free assembly starts without parts", (await page.locator(".free-parts-panel .mono-label").textContent())?.trim() === "0 / 24");
+  check("Parts accordion sits at the top of the right sidebar", await page.locator(".free-assembly-sidebar > .free-parts-panel:first-child").count() === 1 && await page.locator(".workspace > .free-parts-panel").count() === 0);
+  check("Parts accordion shows selected models", (await page.locator('.assembly-part[data-part-id="frame.bottom"]').textContent())?.includes("Nazgul5") && (await page.locator('.assembly-part[data-part-id="motor.0"]').textContent())?.includes("ECO II") && (await page.locator('.assembly-part[data-part-id="camera"]').textContent())?.includes("Ratel 2") && (await page.locator('.assembly-part[data-part-id="battery"]').textContent())?.includes("1100 мА·ч") && (await page.locator('.assembly-part[data-part-id="vtx"]').getAttribute("title"))?.includes("Singularity"));
+  const partsAccordionToggle = page.getByRole("button", { name: /Узлы дрона/ });
+  await partsAccordionToggle.click();
+  check("Parts accordion collapses", await partsAccordionToggle.getAttribute("aria-expanded") === "false" && await page.locator(".assembly-part-list").count() === 0);
+  await partsAccordionToggle.click();
+  check("Parts accordion expands", await partsAccordionToggle.getAttribute("aria-expanded") === "true" && await page.locator(".assembly-part").count() === 24);
+  check("Battery is blocked on empty drone", await page.getByRole("button", { name: "Подключить аккумулятор" }).isDisabled());
+  await page.screenshot({ path: path.join(artifacts, "20-free-empty.png"), fullPage: true });
+
+  await page.getByRole("button", { name: "Развернуть 3D-сцену на весь экран", exact: true }).click();
+  await page.locator(".free-assembly-layout.fullscreen-active").waitFor();
+  check("Free fullscreen scene fills the viewport", await page.locator(".free-drone-scene").evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    return Math.abs(bounds.width - window.innerWidth) < 2 && Math.abs(bounds.height - window.innerHeight) < 2;
+  }));
+  check("Free fullscreen keeps assembly interface", await page.locator(".free-assembly-layout .lesson-sidebar").isVisible() && await page.locator(".free-parts-panel").isVisible() && await page.locator(".wiring-panel").isVisible());
+  check("Fullscreen parts stay inside the right sidebar", await page.locator(".free-parts-panel").evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    const sidebar = element.closest(".lesson-sidebar").getBoundingClientRect();
+    return bounds.left >= sidebar.left && bounds.right <= sidebar.right && bounds.right <= window.innerWidth;
+  }));
+  await page.screenshot({ path: path.join(artifacts, "20-free-fullscreen.png"), fullPage: true });
+  await page.getByRole("button", { name: "Скрыть рабочие панели", exact: true }).click();
+  check("Free panels and parts hide together", !(await page.locator(".free-assembly-layout .lesson-sidebar").isVisible()) && !(await page.locator(".free-parts-panel").isVisible()));
+  await page.getByRole("button", { name: "Показать рабочие панели", exact: true }).click();
+  check("Free assembly interface can be restored", await page.locator(".free-assembly-layout .lesson-sidebar").isVisible() && await page.locator(".free-parts-panel").isVisible());
+  await page.getByRole("button", { name: "Выйти из полноэкранного режима", exact: true }).click();
+  await page.locator(".free-assembly-layout:not(.fullscreen-active)").waitFor();
+  check("Free assembly exits fullscreen cleanly", await page.locator(".free-assembly-layout .lesson-heading").isVisible() && await page.locator(".free-parts-panel").isVisible());
+
+  const freeCanvas = page.locator(".free-drone-scene canvas");
+  const createFreeProjector = async () => {
+    const box = await freeCanvas.boundingBox();
+    if (!box) throw new Error("Free assembly canvas bounds unavailable");
+    const aspect = box.width / box.height;
+    const camera = new PerspectiveCamera(43, aspect, 0.1, 80);
+    const fitScale = Math.max(1, 1.08 / aspect);
+    const target = [0, 0.65, 0.45];
+    const position = [11.8, 10.2, 14.2].map((value, axis) => target[axis] + (value - target[axis]) * fitScale);
+    camera.position.set(...position);
+    camera.lookAt(...target);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+    return {
+      camera,
+      project(coordinates) {
+        const point = new Vector3(...coordinates).project(camera);
+        return {
+          x: box.x + ((point.x + 1) / 2) * box.width,
+          y: box.y + ((1 - point.y) / 2) * box.height,
+        };
+      },
+    };
+  };
+  let freeProjector = await createFreeProjector();
+  const freePartPoint = (id, installed) => {
+    if (id === "camera" && installed) return [0, 1.28, -2.05];
+    const layout = DRONE_PART_LAYOUT[id];
+    const base = installed ? layout.target : layout.table;
+    const scale = installed ? 1 : layout.tableScale;
+    return layout.ghostCenter.map((value, axis) => base[axis] + (value - layout.target[axis]) * scale);
+  };
+  const partState = (id) => page.locator(`.assembly-part[data-part-id="${id}"]`);
+  const dragFreePart = async (id, install = true, invalid = false, expectedResult = invalid ? false : install, mountId = id) => {
+    await freeCanvas.scrollIntoViewIfNeeded();
+    freeProjector = await createFreeProjector();
+    const source = freeProjector.project(freePartPoint(id, !install));
+    await page.mouse.move(source.x, source.y);
+    await page.mouse.down();
+    const scene = page.locator(".free-drone-scene");
+    const started = await scene.getAttribute("data-dragging-part");
+    const offsetX = Number(await scene.getAttribute("data-drag-offset-x")) || 0;
+    const offsetZ = Number(await scene.getAttribute("data-drag-offset-z")) || 0;
+    const base = install ? DRONE_PART_LAYOUT[mountId].target : DRONE_PART_LAYOUT[id].table;
+    const dragPlaneY = (install ? DRONE_PART_LAYOUT[id].table[1] : DRONE_PART_LAYOUT[id].target[1]) + 0.35;
+    const destinationPoint = invalid
+      ? [6.6, dragPlaneY, 5.2]
+      : [base[0] - offsetX, dragPlaneY, base[2] - offsetZ];
+    const destination = freeProjector.project(destinationPoint);
+    await page.mouse.move(destination.x, destination.y, { steps: 16 });
+    const during = await page.locator(".free-drone-scene").getAttribute("data-dragging-part");
+    const dragX = await page.locator(".free-drone-scene").getAttribute("data-drag-x");
+    const dragZ = await page.locator(".free-drone-scene").getAttribute("data-drag-z");
+    await page.mouse.up();
+    await page.waitForTimeout(180);
+    const actual = await partState(id).getAttribute("data-installed");
+    const expected = String(expectedResult);
+    if (actual !== expected) {
+      console.error("Drag diagnostics", { id, source, destination, started, during, dragX, dragZ, actual, dragging: await page.locator(".free-drone-scene").getAttribute("data-dragging-part") });
+      await page.screenshot({ path: path.join(artifacts, `drag-failed-${id}.png`), fullPage: true });
+    }
+    check(
+      `${id} ${invalid ? "rejects invalid drop" : install ? expectedResult ? "installs by drag" : "respects mounting prerequisites" : "removes by drag"}`,
+      actual === expected,
+    );
+  };
+
+  const defaultWires = getDroneWireDefinitions(FLIGHT_STACKS[0]);
+  const wiringNode = page.getByRole("combobox", { name: "Узел для подключения проводов" });
+  const wiringError = async () => (await page.locator(".wiring-feedback.error").textContent()) ?? "";
+  const harnessPanel = page.locator(".harness-panel");
+  const harnessWorkspace = page.locator(".harness-workspace");
+  const harnessSelect = page.getByRole("combobox", { name: "Жгут для укладки" });
+  const harnessRouteSelect = page.getByRole("combobox", { name: "Маршрут жгута" });
+  const goodRoute = (id) => HARNESS_ROUTES[id].find((route) => route.defect === null);
+  const tieHarness = async (id) => {
+    await page.getByRole("button", { name: "Закрепить стяжкой", exact: true }).click();
+    check(`${id} harness is tied on its clean route`, await harnessWorkspace.getAttribute("data-tied") === "true" && await harnessWorkspace.getAttribute("data-route") === goodRoute(id).id);
+  };
+  const routeHarness = async (id) => {
+    await harnessSelect.selectOption(id);
+    await harnessRouteSelect.selectOption(goodRoute(id).id);
+    await tieHarness(id);
+  };
+  const routeHarnesses = async (ids) => {
+    for (const id of ids) await routeHarness(id);
+    await harnessSelect.selectOption("");
+  };
+  // The drag point floats above the drone at marker height, either at its home or on the chosen route.
+  const harnessHandlePoints = async (id, routeId) => {
+    await freeCanvas.scrollIntoViewIfNeeded();
+    freeProjector = await createFreeProjector();
+    const current = await harnessWorkspace.getAttribute("data-route");
+    const start = current ? HARNESS_ROUTES[id].find((route) => route.id === current).anchor : getHarnessHandleHome(id);
+    const target = HARNESS_ROUTES[id].find((route) => route.id === routeId).anchor;
+    return {
+      from: freeProjector.project([start[0], HARNESS_MARKER_HEIGHT, start[2]]),
+      to: freeProjector.project([target[0], HARNESS_MARKER_HEIGHT, target[2]]),
+    };
+  };
+  const solderWire = async (wire) => {
+    await wiringNode.selectOption(wire.partId);
+    await page.getByRole("combobox", { name: "Провод для подключения" }).selectOption(wire.id);
+    await page.getByRole("combobox", { name: "Площадка для подключения" }).selectOption(droneTargetKey(wire.target));
+    await page.getByRole("button", { name: `Припаять ${wire.signal}`, exact: true }).click();
+  };
+  const powerLead = page.locator(".power-lead-steps[aria-label='Разъём XT60 и термоусадка']");
+  const solderXt60Leads = async () => {
+    for (const [name, contact] of [["красный провод", "positive"], ["чёрный провод", "negative"]]) {
+      await page.getByRole("combobox", { name: `Контакт XT60: ${name}`, exact: true }).selectOption(contact);
+      await page.getByRole("button", { name: `Припаять ${name} к XT60`, exact: true }).click();
+    }
+  };
+  const insulateXt60 = () => page.getByRole("button", { name: "Закрыть контакты термоусадкой", exact: true }).click();
+  const prepareXt60 = async () => {
+    await wiringNode.selectOption("xt60");
+    if (await powerLead.getAttribute("data-insulated") === "true") return;
+    await page.getByRole("button", { name: "Надеть термоусадку на провода", exact: true }).click();
+    await solderXt60Leads();
+    await insulateXt60();
+    check("XT60 contacts are closed with heat-shrink", await powerLead.getAttribute("data-insulated") === "true");
+  };
+  const solderWires = async (wires) => {
+    for (const wire of wires.filter((item) => item.partId !== "capacitor" && item.partId !== "xt60")) await solderWire(wire);
+    const capacitorWires = wires.filter((item) => item.partId === "capacitor");
+    if (capacitorWires.length > 0) {
+      for (const wire of capacitorWires) await solderWire(wire);
+      await page.getByRole("button", { name: "Изолировать выводы конденсатора", exact: true }).click();
+    }
+    const powerWires = wires.filter((item) => item.partId === "xt60");
+    if (powerWires.length > 0) {
+      await prepareXt60();
+      for (const wire of powerWires) await solderWire(wire);
+    }
+  };
+
+  const partCard = page.locator(".part-operation-card");
+  const assemblyError = async () => (await page.locator(".assembly-feedback.error").textContent()) ?? "";
+  const closePartCard = async () => {
+    await partCard.getByRole("button", { name: "Закрыть карточку детали", exact: true }).click();
+    check("Part card closes on request", await partCard.count() === 0);
+  };
+  const clickFreePart = async (id, installed) => {
+    await freeCanvas.scrollIntoViewIfNeeded();
+    freeProjector = await createFreeProjector();
+    const point = freeProjector.project(freePartPoint(id, installed));
+    await page.mouse.click(point.x, point.y);
+    await page.waitForTimeout(120);
+  };
+  const installArm = async (id, dragPart) => {
+    if (await partState(id).getAttribute("data-orientation") !== "0") {
+      await page.getByRole("button", { name: `Операции с деталью: ${DRONE_PART_LABELS[id]}`, exact: true }).click();
+      await partCard.getByRole("button", { name: "Развернуть луч на 180°", exact: true }).click();
+      check(`${id} is turned the right way round`, await partState(id).getAttribute("data-orientation") === "0");
+    }
+    await dragPart(id);
+    await partCard.getByRole("button", { name: "Установить крепёж луча", exact: true }).click();
+    check(`${id} is fastened and its card closes`, await partState(id).getAttribute("data-fasteners") === "true" && await partCard.count() === 0);
+  };
+
+  const setStackFasteners = async (fastened) => {
+    if (await partCard.count() === 0 || await partCard.getAttribute("data-part-id") !== "stack.fc") {
+      await page.getByRole("button", { name: "Операции с деталью: Полётный контроллер", exact: true }).click();
+    }
+    await partCard.getByRole("button", { name: fastened ? "Установить крепёж стека" : "Снять крепёж стека", exact: true }).click();
+    check(`Stack fastener set is ${fastened ? "installed" : "removed"}`, await partState("stack.fc").getAttribute("data-fasteners") === String(fastened));
+    if (await partCard.count()) await closePartCard();
+  };
+  const attachAntenna = async () => {
+    check("Installed VTX asks for its antenna", await partCard.getAttribute("data-part-id") === "vtx" && await partCard.getAttribute("data-operation") === "attach");
+    await partCard.getByRole("button", { name: "Прикрутить антенну", exact: true }).click();
+    check("Antenna is screwed on and the card closes", (await page.locator(".assembly-feedback.success").textContent())?.includes("Антенна прикручена") && await partCard.count() === 0);
+  };
+  const tightenPropellerNut = async (id) => {
+    await partCard.getByRole("button", { name: "Затянуть гайку", exact: true }).click();
+    check(`${id} nut is tightened and its card closes`, await partState(id).getAttribute("data-fasteners") === "true" && await partCard.count() === 0);
+  };
+  const installPropeller = async (id, dragPart) => {
+    await dragPart(id);
+    await tightenPropellerNut(id);
+  };
+  const strapBattery = async () => {
+    await partCard.getByRole("button", { name: "Затянуть ремень", exact: true }).click();
+    check("Strapped battery still needs its balance lead tucked", await partState("battery").getAttribute("data-fasteners") === "true" && (await page.locator(".preflight-readiness").textContent())?.includes("балансировочный") && await page.getByRole("button", { name: /Полярность и питание/ }).isDisabled());
+    await partCard.getByRole("button", { name: "Заправить балансировочный разъём", exact: true }).click();
+    check("Tucked balance lead closes the battery card", await partCard.count() === 0);
+  };
+  const secureMotor = async (id) => {
+    await partCard.getByRole("button", { name: "M3×8 мм", exact: true }).click();
+    await partCard.getByRole("button", { name: "Нанести фиксатор резьбы", exact: true }).click();
+    await partCard.getByRole("button", { name: "Установить крепёж мотора", exact: true }).click();
+    check(`${id} is fastened with fitting screws and its card closes`, await partState(id).getAttribute("data-fasteners") === "true" && await partState(id).getAttribute("data-screw-length") === "m3x8" && await partCard.count() === 0);
+  };
+  const installMotor = async (id, dragPart) => {
+    if (await partState(id).getAttribute("data-orientation") !== "0") {
+      await page.getByRole("button", { name: `Операции с деталью: ${DRONE_PART_LABELS[id]}`, exact: true }).click();
+      await partCard.getByRole("button", { name: "Развернуть мотор на 180°", exact: true }).click();
+      check(`${id} wires point to the frame centre`, await partState(id).getAttribute("data-orientation") === "0");
+    }
+    await dragPart(id);
+    await secureMotor(id);
+  };
+
+  await dragFreePart("frame.bottom", true, true);
+  check("Dragging parts does not open the part card", await partCard.count() === 0);
+  await clickFreePart("frame.arm.0", false);
+  check("Clicking a part on the table opens its card without lifting it", await partCard.getAttribute("data-part-id") === "frame.arm.0" && await partCard.getAttribute("data-operation") === "rotate" && await page.locator(".free-drone-scene").getAttribute("data-dragging-part") === "");
+  check("Part card sits inside the 3D scene", await page.locator(".free-drone-scene > .part-operation-card").count() === 1);
+  check("Arm without the bottom plate explains the block in its card", (await partCard.locator(".part-operation-reason").textContent())?.includes("Нижняя пластина"));
+  await closePartCard();
+  await dragFreePart("frame.bottom");
+  await clickFreePart("frame.bottom", true);
+  check("Clicking a locked part opens its card", await partCard.getAttribute("data-part-id") === "frame.bottom" && await partState("frame.bottom").getAttribute("data-installed") === "true");
+  await closePartCard();
+  await dragFreePart("motor.0", true, false, false);
+  check("Missing arm explains why the motor returns to the table", (await page.locator(".assembly-feedback.error").textContent())?.includes("Луч 1"));
+  const toastLayout = await page.evaluate(() => {
+    const toast = document.querySelector(".assembly-feedback");
+    const scene = document.querySelector(".free-drone-scene");
+    const sidebar = document.querySelector(".lesson-sidebar");
+    if (!toast || !scene || !sidebar) return null;
+    const toastRect = toast.getBoundingClientRect();
+    const sceneRect = scene.getBoundingClientRect();
+    return {
+      inScene: scene.contains(toast),
+      outsideSidebar: !sidebar.contains(toast),
+      centered: Math.abs((toastRect.left + toastRect.width / 2) - (sceneRect.left + sceneRect.width / 2)) < 2,
+      insideViewport: toastRect.top >= sceneRect.top && toastRect.bottom <= sceneRect.bottom,
+    };
+  });
+  check("Assembly toast is centered inside the scene and removed from the sidebar", toastLayout?.inScene && toastLayout.outsideSidebar && toastLayout.centered && toastLayout.insideViewport);
+  await page.screenshot({ path: path.join(artifacts, "12-assembly-toast.png"), fullPage: true });
+  await dragFreePart("frame.arm.0");
+  check("Installed arm opens its card with the screw set", await partCard.getAttribute("data-part-id") === "frame.arm.0" && await partCard.getAttribute("data-operation") === "fasten");
+  await dragFreePart("motor.0", true, false, false);
+  check("Loose arm rejects its motor", (await assemblyError()).includes("закрепите"));
+  await partCard.getByRole("button", { name: "Установить крепёж луча", exact: true }).click();
+  check("Arm screw set closes the card", await partCard.count() === 0 && await partState("frame.arm.0").getAttribute("data-fasteners") === "true");
+  check("Two arms start turned the wrong way round", await partState("frame.arm.1").getAttribute("data-orientation") === "180" && await partState("frame.arm.2").getAttribute("data-orientation") === "180");
+  await dragFreePart("frame.arm.1", true, false, false);
+  check("Reversed arm is rejected and offers rotation", (await assemblyError()).includes("развёрнут") && await partCard.getAttribute("data-part-id") === "frame.arm.1" && await partCard.getAttribute("data-operation") === "rotate");
+  await partCard.getByRole("button", { name: "Развернуть луч на 180°", exact: true }).click();
+  check("Rotation fixes the arm and closes the card", await partState("frame.arm.1").getAttribute("data-orientation") === "0" && await partCard.count() === 0);
+  for (const arm of ["frame.arm.1", "frame.arm.2", "frame.arm.3"]) await installArm(arm, dragFreePart);
+  await dragFreePart("frame.sides", true, false, false);
+  check("Side plates need the standoffs", (await assemblyError()).includes("Стойки рамы"));
+  await dragFreePart("frame.standoffs");
+  await page.screenshot({ path: path.join(artifacts, "13-frame-partial.png"), fullPage: true });
+  check("Two motors start with their wires pointing outwards", await partState("motor.0").getAttribute("data-orientation") === "180" && await partState("motor.3").getAttribute("data-orientation") === "180");
+  await dragFreePart("motor.0", true, false, false);
+  check("Motor with outward wires is rejected and offers rotation", (await assemblyError()).includes("проводами наружу") && await partCard.getAttribute("data-part-id") === "motor.0" && await partCard.getAttribute("data-operation") === "rotate");
+  await partCard.getByRole("button", { name: "Развернуть мотор на 180°", exact: true }).click();
+  await dragFreePart("motor.1", true, false, false, "motor.0");
+  check("Motor dropped on another mount names its own arm", (await assemblyError()).includes("Луч 2") && (await assemblyError()).includes("Мотор 1"));
+  await dragFreePart("motor.0");
+  check("Installed motor asks for a screw set", await partCard.getAttribute("data-part-id") === "motor.0" && await partCard.locator(".part-operation-choice button").count() === 2 && await partCard.locator(".part-operation-action").count() === 0);
+  await partCard.getByRole("button", { name: "M3×10 мм", exact: true }).click();
+  await partCard.getByRole("button", { name: "Нанести фиксатор резьбы", exact: true }).click();
+  await partCard.getByRole("button", { name: "Установить крепёж мотора", exact: true }).click();
+  check("Too long screws are flagged as touching the winding", (await assemblyError()).includes("обмотку") && await partCard.getAttribute("data-operation") === "unfasten" && await partState("motor.0").getAttribute("data-screw-length") === "m3x10");
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(artifacts, "14-motor-long-screws.png"), fullPage: true });
+  await partCard.getByRole("button", { name: "Снять крепёж мотора", exact: true }).click();
+  check("Removing the screw set reopens the screw choice", await partState("motor.0").getAttribute("data-fasteners") === "false" && await partCard.locator(".part-operation-choice button").count() === 2);
+  await secureMotor("motor.0");
+  for (const motor of ["motor.1", "motor.2", "motor.3"]) await installMotor(motor, dragFreePart);
+  await page.screenshot({ path: path.join(artifacts, "14-motors.png"), fullPage: true });
+  await page.getByRole("button", { name: "Операции с деталью: Луч 1", exact: true }).click();
+  await partCard.getByRole("button", { name: "Снять крепёж луча", exact: true }).click();
+  check("Installed motor keeps the arm screw set in place", (await assemblyError()).includes("Мотор 1") && await partState("frame.arm.0").getAttribute("data-fasteners") === "true");
+  await closePartCard();
+  await dragFreePart("camera", true, false, false);
+  check("Camera needs the side plates", (await assemblyError()).includes("Боковины"));
+  await dragFreePart("stack.esc", true, false, false);
+  check("ESC needs the dampers and insulating standoffs", (await assemblyError()).includes("Демпферы"));
+  for (const part of ["receiver", "stack.hardware", "stack.esc", "vtx"]) await dragFreePart(part);
+  await attachAntenna();
+  for (const part of ["capacitor", "frame.sides", "camera"]) await dragFreePart(part);
+  await dragFreePart("stack.fc", true, false, false);
+  check("FC with its arrow backwards is rejected and offers rotation", (await assemblyError()).includes("стрелка") && await partCard.getAttribute("data-part-id") === "stack.fc" && await partCard.getAttribute("data-operation") === "rotate");
+  check("FC card lists four mounting checks", await partCard.locator(".part-operation-checks li").count() === 4);
+  await partCard.getByRole("button", { name: "Развернуть плату на 180°", exact: true }).click();
+  await dragFreePart("stack.fc");
+  check("Installed FC waits for the stack fastener set", await partCard.getAttribute("data-part-id") === "stack.fc" && await partCard.getAttribute("data-operation") === "fasten" && await partCard.locator(".part-operation-checks li[data-passed='true']").count() === 3);
+  await page.screenshot({ path: path.join(artifacts, "15-stack-open.png"), fullPage: true });
+  check("Eighteen internal and frame parts install independently", (await page.locator(".free-parts-panel .mono-label").textContent())?.trim() === "18 / 24");
+  check("Installed parts are locked by default", await page.locator(".assembly-part[data-installed='true'][data-locked='true']").count() === 18);
+  check("Part panel contains only lock controls", await page.locator(".free-parts-panel .part-lock").count() === 18);
+  await dragFreePart("battery", true, false, false);
+  check("Battery requires the closed top plate", (await page.locator(".assembly-feedback.error").textContent())?.includes("Верхняя пластина"));
+  await dragFreePart("frame.top", true, false, false);
+  check("Top plate requires mechanical stack fastening", (await page.locator(".assembly-feedback.error").textContent())?.includes("крепёж стека"));
+  check("Installing parts does not attach wires", await page.locator(".wiring-panel").getAttribute("data-soldered-count") === "0");
+  check("Checks are blocked until wiring is complete", await page.getByRole("button", { name: /Полярность и питание/ }).isDisabled());
+
+  const cameraVideo = defaultWires.find((wire) => wire.id === "camera:2");
+  await page.getByRole("combobox", { name: "Узел для подключения проводов" }).selectOption("camera");
+  await page.getByRole("combobox", { name: "Провод для подключения" }).selectOption("camera:2");
+  await page.getByRole("combobox", { name: "Площадка для подключения" }).selectOption(droneTargetKey(cameraVideo.target));
+  await page.getByRole("button", { name: `Припаять ${cameraVideo.signal}`, exact: true }).click();
+  check("Unsecured stack blocks soldering", (await page.locator(".wiring-feedback.error").textContent())?.includes("крепёж стека"));
+  await setStackFasteners(true);
+  check("Stack mount panel is replaced by the part card", await page.locator(".stack-mount-panel").count() === 0);
+  await page.screenshot({ path: path.join(artifacts, "15-stack-closed.png"), fullPage: true });
+  check("Wire preparation controls are removed", await page.locator(".wire-preparation").count() === 0
+    && await page.getByRole("button", { name: "Зачистить", exact: true }).count() === 0
+    && await page.getByRole("button", { name: "Скрутить жилы", exact: true }).count() === 0
+    && await page.getByRole("button", { name: "Залудить", exact: true }).count() === 0);
+  check("Wiring has no preparation progress state", await page.locator(".wiring-panel").getAttribute("data-prepared-count") === null);
+  await page.getByRole("combobox", { name: "Площадка для подключения" }).selectOption("fc:top:5V:0");
+  await page.getByRole("button", { name: `Припаять ${cameraVideo.signal}`, exact: true }).click();
+  check("Wrong pad is rejected with an explanation", await page.locator(".wiring-feedback.error").isVisible());
+  check("Wrong pad does not create a connection", await page.locator(".wiring-panel").getAttribute("data-soldered-count") === "0");
+  await page.screenshot({ path: path.join(artifacts, "20-wire-without-preparation.png"), fullPage: true });
+  await freeCanvas.scrollIntoViewIfNeeded();
+  freeProjector = await createFreeProjector();
+  const cameraPad = resolveBoardConnection(FLIGHT_STACKS[0], cameraVideo.target);
+  const cameraPadPoint = freeProjector.project([cameraPad[0] * 0.78, 1.18 + cameraPad[1] * 0.78 + 0.045, cameraPad[2] * 0.78]);
+  await page.mouse.click(cameraPadPoint.x, cameraPadPoint.y);
+  await page.waitForTimeout(200);
+  const selectedCameraPad = await page.getByRole("combobox", { name: "Площадка для подключения" }).inputValue();
+  if (selectedCameraPad !== droneTargetKey(cameraVideo.target)) {
+    console.error("3D pad click diagnostics", { cameraPad, cameraPadPoint, selectedCameraPad, expected: droneTargetKey(cameraVideo.target) });
+    await page.screenshot({ path: path.join(artifacts, "wiring-pad-click-failed.png"), fullPage: true });
+  }
+  check("3D pad click selects the requested connection", selectedCameraPad === droneTargetKey(cameraVideo.target));
+  await page.getByRole("button", { name: `Припаять ${cameraVideo.signal}`, exact: true }).click();
+  check("Wire solders after direct 3D pad selection", await page.locator(".wiring-panel").getAttribute("data-soldered-count") === "1");
+  check("Soldered wire still needs routing", await page.locator(".wiring-panel").getAttribute("data-routed-count") === "0");
+  await dragFreePart("frame.top", true, false, false);
+  check("Unsoldered wires keep the frame open", (await page.locator(".assembly-feedback.error").textContent())?.includes("припаяйте все провода"));
+  await wiringNode.selectOption("xt60");
+  await page.getByRole("combobox", { name: "Контакт XT60: красный провод", exact: true }).selectOption("negative");
+  await page.getByRole("button", { name: "Припаять красный провод к XT60", exact: true }).click();
+  check("Swapped XT60 contact is rejected", (await wiringError()).includes("Переполюсовка") && await powerLead.locator("[data-lead='positive']").getAttribute("data-soldered") === "false");
+  await solderXt60Leads();
+  await insulateXt60();
+  check("Forgotten heat-shrink blocks the insulation", (await wiringError()).includes("Термоусадка не надета") && await powerLead.getAttribute("data-insulated") === "false");
+  await page.getByRole("button", { name: "Отпаять провода от XT60", exact: true }).click();
+  check("Desoldering frees both XT60 contacts", await powerLead.locator("[data-soldered='false']").count() === 2);
+  const powerWire = defaultWires.find((wire) => wire.id === "xt60:positive");
+  await solderWire(powerWire);
+  await harnessSelect.selectOption("power");
+  check("Power harness cannot be laid before all its wires are soldered", (await page.locator(".harness-defect").textContent())?.includes("осталось") && await harnessRouteSelect.isDisabled());
+  const capacitorWire = defaultWires.find((wire) => wire.id === "capacitor:positive");
+  await solderWire(capacitorWire);
+  check("Capacitor insulation waits for both leads", await page.getByRole("button", { name: "Изолировать выводы конденсатора", exact: true }).isDisabled());
+  await solderWires(defaultWires.filter((wire) => !["camera:2", "xt60:positive", "capacitor:positive", "capacitor:negative", "xt60:negative"].includes(wire.id)));
+  await solderWire(defaultWires.find((wire) => wire.id === "capacitor:negative"));
+  await page.getByRole("button", { name: "Изолировать выводы конденсатора", exact: true }).click();
+  await solderWire(defaultWires.find((wire) => wire.id === "xt60:negative"));
+  check("Power harness waits for the XT60 heat-shrink", (await page.locator(".harness-defect").textContent())?.includes("термоусадкой"));
+  await prepareXt60();
+  await page.screenshot({ path: path.join(artifacts, "16-power-wiring.png"), fullPage: true });
+  check("All 27 wires are manually selected and soldered", await page.locator(".wiring-panel").getAttribute("data-soldered-count") === "27");
+  check("Soldered wires are not laid yet", await page.locator(".wiring-panel").getAttribute("data-routed-count") === "0" && await harnessPanel.getAttribute("data-tied-count") === "0");
+  check("Per-wire routing button is removed", await page.getByRole("button", { name: "Уложить и зафиксировать провод", exact: true }).count() === 0);
+  await dragFreePart("frame.top", true, false, false);
+  const routingBlockFeedback = await page.locator(".assembly-feedback.error").textContent();
+  check("Unrouted wire keeps the frame open", routingBlockFeedback?.includes("уложите и закрепите стяжкой") && routingBlockFeedback.includes("Жгут камеры"), routingBlockFeedback ?? "No feedback");
+  await harnessSelect.selectOption("motor.0");
+  await harnessRouteSelect.selectOption("loop");
+  check("Route into the propeller zone is flagged", (await page.locator(".harness-defect").textContent())?.includes("зону пропеллера") && await harnessWorkspace.getAttribute("data-defect") === "true");
+  await page.locator(".harness-marker-label span.selected").waitFor();
+  check("Route markers are numbered like the route list", (await page.locator(".harness-marker-label span").allTextContents()).sort().join("") === "123" && await page.locator(".harness-marker-label span.selected").textContent() === "3" && (await harnessRouteSelect.locator("option").allTextContents())[3]?.startsWith("3. "), JSON.stringify({ labels: await page.locator(".harness-marker-label span").allTextContents(), options: await harnessRouteSelect.locator("option").allTextContents() }));
+  await page.getByRole("button", { name: "Закрепить стяжкой", exact: true }).click();
+  check("Tie is refused on a defective route", (await harnessPanel.locator(".wiring-feedback.error").textContent())?.includes("Стяжка закрепит ошибку") && await harnessWorkspace.getAttribute("data-tied") === "false");
+  await page.screenshot({ path: path.join(artifacts, "17-harness-routes.png"), fullPage: true });
+  const motorDrag = await harnessHandlePoints("motor.0", "arm");
+  await page.mouse.move(motorDrag.from.x, motorDrag.from.y);
+  await page.mouse.down();
+  check("Harness drag point starts a drag", await page.locator(".free-drone-scene").getAttribute("data-dragging-harness") === "motor.0");
+  await page.mouse.move(motorDrag.to.x, motorDrag.to.y, { steps: 12 });
+  await page.mouse.up();
+  check("Dragging the point onto a marker lays the harness along that route", await harnessWorkspace.getAttribute("data-route") === "arm" && await page.locator(".free-drone-scene").getAttribute("data-dragging-harness") === "");
+  await tieHarness("motor.0");
+  await harnessSelect.selectOption("camera");
+  const cameraMarker = (await harnessHandlePoints("camera", "short")).to;
+  await page.mouse.click(cameraMarker.x, cameraMarker.y);
+  check("Clicking a route marker lays the harness", await harnessWorkspace.getAttribute("data-route") === "short");
+  await tieHarness("camera");
+  await page.getByRole("button", { name: "Срезать стяжку", exact: true }).click();
+  await harnessRouteSelect.selectOption("over");
+  check("Cable under the top plate is flagged", (await page.locator(".harness-defect").textContent())?.includes("под верхнюю пластину"));
+  await routeHarnesses(HARNESS_IDS.filter((id) => id !== "motor.0"));
+  check("All 27 wires are routed and secured", await page.locator(".wiring-panel").getAttribute("data-routed-count") === "27" && await harnessPanel.getAttribute("data-tied-count") === "8");
+  check("Complete wiring alone does not bypass the open-frame requirement", await page.getByRole("button", { name: /Полярность и питание/ }).isDisabled());
+  await page.screenshot({ path: path.join(artifacts, "20-free-wired.png"), fullPage: true });
+
+  check("Stack layers panel is removed", await page.locator(".stack-inspection-panel").count() === 0);
+  check("Stack layer sliders are removed", await page.getByRole("slider", { name: /Высота .* платы/ }).count() === 0);
+  await setStackFasteners(false);
+  check("Stack fastener set comes off without losing wiring", await page.locator(".wiring-panel").getAttribute("data-soldered-count") === "27" && await page.locator(".wiring-panel").getAttribute("data-routed-count") === "27");
+
+  await page.getByRole("button", { name: "Крупно", exact: true }).click();
+  await page.getByRole("button", { name: "Общий вид", exact: true }).click();
+  await page.waitForTimeout(500);
+  await freeCanvas.scrollIntoViewIfNeeded();
+  freeProjector = await createFreeProjector();
+  const freeCamera = freeProjector.camera;
+  const projectDockedPoint = freeProjector.project;
+  const dockedEscTarget = projectDockedPoint([0, 0.868, 1.2948]);
+  await page.mouse.click(dockedEscTarget.x, dockedEscTarget.y);
+  check("Hidden ESC target does not receive clicks", await page.locator("#component-title").count() === 0);
+  const dockedMcuTarget = projectDockedPoint([-0.3276, 1.3282, 0.0624]);
+  await page.mouse.move(dockedMcuTarget.x, dockedMcuTarget.y);
+  await page.waitForTimeout(200);
+  check("Component hover shows a pointer cursor", await page.locator("body").evaluate((element) => element.style.cursor === "pointer"));
+  check("Component hover does not open the card", await page.locator(".component-panel").count() === 0);
+  await page.screenshot({ path: path.join(artifacts, "26-component-hover.png"), fullPage: true });
+  await page.mouse.click(dockedMcuTarget.x, dockedMcuTarget.y);
+  await page.waitForTimeout(200);
+  const dockedComponent = await page.locator("#component-title").count() ? await page.locator("#component-title").textContent() : null;
+  if (dockedComponent !== "Процессор STM32F405") {
+    console.error("Component click diagnostics", { dockedMcuTarget, dockedComponent, dragging: await page.locator(".free-drone-scene").getAttribute("data-dragging-part"), componentDown: await page.locator("body").getAttribute("data-component-down"), componentClick: await page.locator("body").getAttribute("data-component-click") });
+    await page.screenshot({ path: path.join(artifacts, "component-click-failed.png"), fullPage: true });
+  }
+  check("Upper FC remains clickable while docked", dockedComponent === "Процессор STM32F405");
+  check("Component panels sit inside the 3D scene", await page.locator(".free-drone-scene > .component-panels").count() === 1);
+  check("Component panels overlay the scene in normal mode", await page.locator(".component-panels").evaluate((element) => {
+    const panel = element.getBoundingClientRect();
+    const scene = element.closest(".free-drone-scene").getBoundingClientRect();
+    return getComputedStyle(element).position === "absolute" && panel.top >= scene.top && panel.left >= scene.left && panel.right <= scene.right;
+  }));
+  check("Component panels are removed from the sidebar", await page.locator(".free-assembly-sidebar .component-panels").count() === 0);
+  check("Visible component keeps its detailed card", await page.locator(".component-detail-panel").count() === 1 && await page.locator(".hidden-components-panel").count() === 0);
+  await page.screenshot({ path: path.join(artifacts, "26-component-card.png"), fullPage: true });
+  await page.getByRole("button", { name: "Скрыть компонент: Процессор STM32F405", exact: true }).click();
+  check("Hidden component has no 3D marker", await page.locator(".hidden-component-marker").count() === 0);
+  check("Hiding a component replaces its description with the hidden list", await page.locator(".component-detail-panel").count() === 0 && await page.locator(".hidden-components-panel li").count() === 1);
+  check("Hidden list has names and eye buttons only", await page.locator(".hidden-components-panel p, .hidden-components-panel .component-close").count() === 0 && await page.locator(".hidden-components-panel .hidden-component-show svg").count() === 1 && !(await page.locator(".hidden-component-show").textContent()).includes("Показать"));
+  check("Hidden component note is removed", await page.locator(".component-hidden-note").count() === 0 && !(await page.locator(".component-panels").textContent()).includes("Компонент скрыт"));
+  await page.screenshot({ path: path.join(artifacts, "27-component-hidden.png"), fullPage: true });
+
+  const dockedGyroTarget = projectDockedPoint([0.6084, 1.3087, 0.5616]);
+  await page.mouse.click(dockedGyroTarget.x, dockedGyroTarget.y);
+  await page.waitForTimeout(200);
+  const gyroLabel = await page.locator("#component-title").textContent();
+  check("Another component can be selected while the hidden list stays open", gyroLabel?.startsWith("Гироскоп ") && await page.locator(".hidden-components-panel li").count() === 1);
+  await page.getByRole("button", { name: `Скрыть компонент: ${gyroLabel}`, exact: true }).click();
+  check("All hidden components appear together in one list", await page.locator(".hidden-components-panel li").count() === 2 && (await page.locator(".hidden-components-panel").textContent()).includes("Процессор STM32F405") && (await page.locator(".hidden-components-panel").textContent()).includes(gyroLabel));
+  check("Hidden list cannot be closed", await page.locator(".hidden-components-panel .component-close").count() === 0 && await page.locator(".component-panels").isVisible());
+  await page.screenshot({ path: path.join(artifacts, "28-components-hidden-list.png"), fullPage: true });
+  await page.getByRole("button", { name: "Показать компонент: Процессор STM32F405", exact: true }).click();
+  check("Eye button restores only its own component", await page.locator(".hidden-components-panel li").count() === 1 && (await page.locator(".hidden-components-panel").textContent()).includes(gyroLabel) && !(await page.locator(".hidden-components-panel").textContent()).includes("Процессор STM32F405"));
+  await page.getByRole("button", { name: `Показать компонент: ${gyroLabel}`, exact: true }).click();
+  check("Hidden list disappears after the last component is restored", await page.locator(".component-panels").count() === 0);
+  check("Restored components still have no markers", await page.locator(".hidden-component-marker").count() === 0);
+  await page.mouse.click(dockedMcuTarget.x, dockedMcuTarget.y);
+  await page.getByRole("button", { name: "Закрыть описание компонента" }).click();
+  check("Closing the visible card clears focus", await page.locator(".component-panels").count() === 0);
+
+  const readStackLayer = async (layer) => (await page.locator(".free-drone-scene").getAttribute(layer === "upper" ? "data-stack-upper" : "data-stack-lower")).split(",").map(Number);
+  const dragStackLayer = async (layer, target) => {
+    await page.waitForTimeout(500);
+    await freeCanvas.scrollIntoViewIfNeeded();
+    freeProjector = await createFreeProjector();
+    const position = await readStackLayer(layer);
+    const point = freeProjector.project(layer === "upper"
+      ? [1.2 + position[0] * 0.78, 1.18 + position[1] * 0.78, 1.15 + position[2] * 0.78]
+      : [-1.15 + position[0] * 0.78, 0.706 + position[1] * 0.78, -0.2 + position[2] * 0.78]);
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.down();
+    const scene = page.locator(".free-drone-scene");
+    const activeLayer = await scene.getAttribute("data-dragging-layer");
+    if (activeLayer !== layer) {
+      console.error("Layer drag diagnostics", { layer, activeLayer, point, position, upper: await scene.getAttribute("data-stack-upper"), lower: await scene.getAttribute("data-stack-lower") });
+      await page.screenshot({ path: path.join(artifacts, `layer-${layer}-drag-failed.png`), fullPage: true });
+    }
+    check(`${layer} board starts direct mouse drag`, activeLayer === layer);
+    const offsetX = Number(await scene.getAttribute("data-layer-offset-x"));
+    const offsetZ = Number(await scene.getAttribute("data-layer-offset-z"));
+    const planeY = Number(await scene.getAttribute("data-layer-plane-y"));
+    const destination = freeProjector.project([(target[0] - offsetX) * 0.78, planeY, (target[1] - offsetZ) * 0.78]);
+    await page.mouse.move(destination.x, destination.y, { steps: 18 });
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    check(`${layer} board drag ends cleanly`, await scene.getAttribute("data-dragging-layer") === "");
+  };
+
+  await dragStackLayer("upper", [2.3, 1.5]);
+  const upperPosition = await readStackLayer("upper");
+  check("Upper FC moves freely across the table", Math.hypot(upperPosition[0], upperPosition[2]) > 1 && upperPosition[1] === 0 && (await readStackLayer("lower")).every((value) => value === 0));
+  check("Separated stack blocks electrical checks", await page.getByRole("button", { name: /Полярность и питание/ }).isDisabled());
+  check("Separated stack blocks battery", await page.getByRole("button", { name: "Подключить аккумулятор" }).isDisabled());
+  await dragStackLayer("lower", [-2.2, 1.8]);
+  const lowerPosition = await readStackLayer("lower");
+  check("Lower ESC moves freely across the table", Math.hypot(lowerPosition[0], lowerPosition[2]) > 1 && lowerPosition[1] === 0 && JSON.stringify(await readStackLayer("upper")) === JSON.stringify(upperPosition));
+  await page.waitForTimeout(600);
+  await freeCanvas.scrollIntoViewIfNeeded();
+  freeProjector = await createFreeProjector();
+  const separatedEscPoint = freeProjector.project([lowerPosition[0] * 0.78, 0.868 + lowerPosition[1] * 0.78, 1.2948 + lowerPosition[2] * 0.78]);
+  await page.mouse.click(separatedEscPoint.x, separatedEscPoint.y);
+  const separatedComponent = await page.locator("#component-title").textContent();
+  check("ESC becomes clickable after direct separation", separatedComponent === "BLS 55A 4-in-1", separatedComponent ?? "No component selected");
+  await page.screenshot({ path: path.join(artifacts, "25-free-layers-separated.png"), fullPage: true });
+  await page.getByRole("button", { name: "Закрыть описание компонента" }).click();
+  await dragStackLayer("upper", [0, 0]);
+  await dragStackLayer("lower", [0, 0]);
+  check("Both boards return and dock without panel controls", (await readStackLayer("upper")).every((value) => value === 0) && (await readStackLayer("lower")).every((value) => value === 0));
+  await setStackFasteners(true);
+  check("Stack is refastened after inspection", await partState("stack.fc").getAttribute("data-fasteners") === "true");
+  await dragFreePart("frame.top");
+  check("Top plate closes the completed drone", (await page.locator(".free-parts-panel .mono-label").textContent())?.trim() === "19 / 24");
+  check("Installed top plate asks for its screws", await partCard.getAttribute("data-part-id") === "frame.top" && await partCard.getAttribute("data-operation") === "fasten");
+  await dragFreePart("battery", true, false, false);
+  check("Battery needs the fastened top plate", (await assemblyError()).includes("крепёж верхней пластины"));
+  await partCard.getByRole("button", { name: "Установить крепёж верхней пластины", exact: true }).click();
+  check("Top plate screws close the frame and the card", await partState("frame.top").getAttribute("data-fasteners") === "true" && await partCard.count() === 0);
+  await page.getByRole("button", { name: "Скрыть верхнюю пластину", exact: true }).click();
+  check("Top plate can be hidden for inspection without dismantling", await page.locator(".free-drone-scene").getAttribute("data-top-plate-hidden") === "true" && await partState("frame.top").getAttribute("data-installed") === "true" && await page.locator(".wiring-panel").getAttribute("data-routed-count") === "27");
+  await page.screenshot({ path: path.join(artifacts, "18-top-plate-hidden.png"), fullPage: true });
+  await page.getByRole("button", { name: "Показать верхнюю пластину", exact: true }).click();
+  check("Hidden top plate is shown again", await page.locator(".free-drone-scene").getAttribute("data-top-plate-hidden") === "false");
+  await page.screenshot({ path: path.join(artifacts, "18-frame-closed.png"), fullPage: true });
+  await dragFreePart("battery");
+  check("Battery installs on the closed frame", (await page.locator(".free-parts-panel .mono-label").textContent())?.trim() === "20 / 24");
+  check("Unstrapped battery cannot be connected", await partCard.getAttribute("data-part-id") === "battery" && (await page.locator(".preflight-readiness").textContent())?.includes("ремень") && await page.getByRole("button", { name: /Полярность и питание/ }).isDisabled() && await page.getByRole("button", { name: "Подключить аккумулятор" }).isDisabled());
+  await strapBattery();
+  await page.screenshot({ path: path.join(artifacts, "21-free-battery.png"), fullPage: true });
+  await dragFreePart("propeller.0", true, false, false);
+  check("Propellers require a completed power test", (await page.locator(".assembly-feedback.error").textContent())?.includes("пробное включение"));
+  check("Checks unlock after complete wiring, routing and battery installation", await page.getByRole("button", { name: /Полярность и питание/ }).isEnabled());
+
+  check("Battery still needs both safety checks", await page.getByRole("button", { name: "Подключить аккумулятор" }).isDisabled());
+  await page.getByRole("button", { name: /Полярность и питание/ }).click();
+  check("One safety check is insufficient", await page.getByRole("button", { name: "Подключить аккумулятор" }).isDisabled());
+  await page.getByRole("button", { name: /КЗ и первое включение/ }).click();
+  const powerButton = page.getByRole("button", { name: "Подключить аккумулятор" });
+  check("Battery unlocks after assembly and checks", await powerButton.isEnabled());
+  await powerButton.click();
+  check("Power-on state appears in 3D readout", (await page.locator(".free-drone-scene .scene-readout").textContent())?.includes("POWER ON"));
+  check("Power button becomes disconnect action", await page.getByRole("button", { name: "Отключить аккумулятор" }).isVisible());
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: path.join(artifacts, "21-free-powered.png"), fullPage: true });
+  await dragFreePart("propeller.0", true, false, false);
+  check("Powered drone rejects propeller installation", (await page.locator(".assembly-feedback.error").textContent())?.includes("отключите аккумулятор"));
+  await page.getByRole("button", { name: "Отключить аккумулятор", exact: true }).click();
+
+  await page.getByRole("button", { name: "Крупно", exact: true }).click();
+  await page.getByRole("button", { name: "Общий вид", exact: true }).click();
+  await page.waitForTimeout(500);
+  await freeCanvas.scrollIntoViewIfNeeded();
+  freeProjector = await createFreeProjector();
+  const lockedCameraPoint = freeProjector.project(freePartPoint("camera", true));
+  await page.mouse.click(lockedCameraPoint.x, lockedCameraPoint.y);
+  check("Locked part click does not start removal", await page.locator(".free-drone-scene").getAttribute("data-dragging-part") === "" && await partState("camera").getAttribute("data-installed") === "true");
+  if (await partCard.count()) await closePartCard();
+  await page.getByRole("button", { name: "Разблокировать: FPV-камера", exact: true }).click();
+  await dragFreePart("camera", false);
+  check("Power stays off during dismantling", (await page.locator(".free-drone-scene .scene-readout").textContent())?.includes("POWER OFF"));
+  check("Removing a part clears only its three wires", await page.locator(".wiring-panel").getAttribute("data-soldered-count") === "24");
+  check("Removing a part clears its routing", await page.locator(".wiring-panel").getAttribute("data-routed-count") === "24");
+  check("Removing a part resets polarity check", await page.getByRole("button", { name: /Полярность и питание/ }).getAttribute("aria-pressed") === "false");
+  check("Removing a part resets continuity check", await page.getByRole("button", { name: /КЗ и первое включение/ }).getAttribute("aria-pressed") === "false");
+  check("Incomplete rebuilt drone cannot power on", await page.getByRole("button", { name: "Подключить аккумулятор" }).isDisabled());
+  await dragFreePart("camera");
+  await solderWires(defaultWires.filter((wire) => wire.partId === "camera"));
+  check("Reinstalled part has to be laid again", await page.locator(".wiring-panel").getAttribute("data-routed-count") === "24");
+  await routeHarnesses(["camera"]);
+  check("Reinstalled part requires and accepts new manual wiring", await page.locator(".wiring-panel").getAttribute("data-soldered-count") === "27" && await page.locator(".wiring-panel").getAttribute("data-routed-count") === "27");
+  await page.getByRole("button", { name: /Полярность и питание/ }).click();
+  await page.getByRole("button", { name: /КЗ и первое включение/ }).click();
+  await page.getByRole("button", { name: "Подключить аккумулятор" }).click();
+  check("Drone can be rebuilt and powered again", (await page.locator(".free-drone-scene .scene-readout").textContent())?.includes("POWER ON"));
+  await page.getByRole("button", { name: "Отключить аккумулятор", exact: true }).click();
+  check("Propellers are listed one by one with their spin direction", (await partState("propeller.0").textContent())?.includes("CW") && (await partState("propeller.1").textContent())?.includes("CCW"));
+  await dragFreePart("propeller.0", true, false, false, "propeller.1");
+  check("Propeller with the wrong spin direction is rejected", (await assemblyError()).includes("перевернётся") && await partState("propeller.0").getAttribute("data-installed") === "false");
+  await dragFreePart("propeller.0", true, false, true, "propeller.3");
+  check("Propeller fits the other motor with its spin direction", await partState("propeller.0").getAttribute("data-mount") === "motor.3" && await partCard.getAttribute("data-part-id") === "propeller.0" && await partCard.getAttribute("data-operation") === "fasten");
+  check("Bench power is blocked as soon as one propeller is on", await page.getByRole("button", { name: "Включение на столе запрещено", exact: true }).isDisabled() && await page.locator(".preflight-panel").getAttribute("data-flight-check-count") === "0");
+  await tightenPropellerNut("propeller.0");
+  await dragFreePart("propeller.3", true, false, false);
+  check("Occupied motor refuses a second propeller", (await assemblyError()).includes("уже стоит"));
+  await dragFreePart("propeller.3", true, false, true, "propeller.0");
+  check("Flight checklist waits for every propeller nut", await page.locator(".flight-checklist").count() === 0 && (await page.locator(".preflight-readiness").textContent())?.includes("гаек"));
+  await tightenPropellerNut("propeller.3");
+  for (const id of ["propeller.1", "propeller.2"]) await installPropeller(id, dragFreePart);
+  check("Propellers install after the repeated power test", (await page.locator(".free-parts-panel .mono-label").textContent())?.trim() === "24 / 24");
+  check("Flight readiness requires the checklist", await page.locator(".preflight-panel").getAttribute("data-flight-ready") === "false" && await page.locator(".preflight-panel").getAttribute("data-flight-check-count") === "0");
+  for (const label of ["Винты и гайки", "Аккумулятор и провода", "Управление и FPV", "Зона запуска"]) {
+    await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
+  }
+  check("All four flight checks unlock readiness", await page.locator(".preflight-panel").getAttribute("data-flight-ready") === "true" && await page.locator(".preflight-panel").getAttribute("data-flight-check-count") === "4");
+  await page.getByRole("button", { name: /^Зона запуска/ }).click();
+  check("Cancelling one flight check revokes readiness", await page.locator(".preflight-panel").getAttribute("data-flight-ready") === "false" && await page.locator(".preflight-panel").getAttribute("data-flight-check-count") === "3");
+  await page.getByRole("button", { name: /^Зона запуска/ }).click();
+  check("Flight-ready state is shown after reconfirmation", await page.locator(".preflight-panel").getAttribute("data-flight-ready") === "true");
+  check("Power is blocked after propeller installation", await page.getByRole("button", { name: "Включение на столе запрещено", exact: true }).isDisabled());
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(artifacts, "22-free-flight-ready.png"), fullPage: true });
+
+  const freeCameras = page.getByRole("group", { name: "Камеры свободной сборки" });
+  for (const camera of ["Сверху", "Крупно", "Сбоку", "Общий вид"]) {
+    const button = freeCameras.getByRole("button", { name: camera, exact: true });
+    await button.click();
+    check(`Free camera ${camera}`, await button.getAttribute("aria-pressed") === "true");
+    if (camera === "Крупно") {
+      await page.waitForTimeout(350);
+      await page.screenshot({ path: path.join(artifacts, "22-free-close.png"), fullPage: true });
+    }
+  }
+  await page.getByRole("button", { name: "Комплектация", exact: true }).click();
+  await page.getByRole("heading", { name: "Соберите комплект оборудования" }).waitFor();
+  check("Reopening setup preserves peripheral choices", await page.getByRole("button", { name: /Caddx Ratel 2/ }).getAttribute("aria-pressed") === "true" && await page.getByRole("button", { name: /TrueRC Singularity/ }).getAttribute("aria-pressed") === "true");
+  await page.locator(".stack-option").filter({ hasText: "T-Motor" }).click();
+  await page.getByRole("button", { name: "Начать сборку", exact: true }).click();
+  await page.locator(".free-drone-scene .scene-poster.ready").waitFor();
+  check("Stack change works through equipment setup", (await page.locator(".free-heading-actions").textContent())?.includes("Velox F7 SE"));
+  check("Stack change safely disconnects battery", (await page.locator(".free-drone-scene .scene-readout").textContent())?.includes("POWER OFF"));
+  check("Stack change clears safety checks", await page.getByRole("button", { name: /Полярность и питание/ }).getAttribute("aria-pressed") === "false");
+  check("Stack change requires wiring the new pinout again", await page.locator(".wiring-panel").getAttribute("data-soldered-count") === "0");
+  await page.getByRole("button", { name: "Начать свободную сборку заново" }).click();
+  check("Global reset returns to equipment setup", await page.getByRole("heading", { name: "Соберите комплект оборудования" }).isVisible());
+  await page.locator(".stack-option").filter({ hasText: "SpeedyBee" }).click();
+  await page.getByRole("button", { name: "Начать сборку", exact: true }).click();
+  await page.locator(".free-drone-scene .scene-poster.ready").waitFor();
+  check("Free reset removes every assembly", (await page.locator(".free-parts-panel .mono-label").textContent())?.trim() === "0 / 24");
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.waitForTimeout(400);
+  freeProjector = await createFreeProjector();
+  check("No free mobile horizontal overflow", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await page.screenshot({ path: path.join(artifacts, "23-free-mobile-empty.png"), fullPage: true });
+  await page.getByRole("button", { name: "Развернуть 3D-сцену на весь экран", exact: true }).click();
+  await page.locator(".free-assembly-layout.fullscreen-active").waitFor();
+  check("Mobile fullscreen panels become a bottom sheet", await page.locator(".free-assembly-layout .lesson-sidebar").evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    return bounds.top > window.innerHeight * 0.35 && bounds.bottom <= window.innerHeight - 70 && bounds.left >= 0 && bounds.right <= window.innerWidth;
+  }));
+  check("Mobile fullscreen parts stay accessible", await page.locator(".free-parts-panel").evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    const sidebar = element.closest(".lesson-sidebar").getBoundingClientRect();
+    return bounds.top >= sidebar.top && bounds.top < window.innerHeight && bounds.left >= sidebar.left && bounds.right <= sidebar.right;
+  }));
+  check("No mobile fullscreen horizontal overflow", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await page.screenshot({ path: path.join(artifacts, "23-free-mobile-fullscreen.png"), fullPage: true });
+  await page.getByRole("button", { name: "Скрыть рабочие панели", exact: true }).click();
+  check("Mobile fullscreen can show only the scene", !(await page.locator(".free-assembly-layout .lesson-sidebar").isVisible()) && !(await page.locator(".free-parts-panel").isVisible()));
+  await page.getByRole("button", { name: "Показать рабочие панели", exact: true }).click();
+  await page.getByRole("button", { name: "Выйти из полноэкранного режима", exact: true }).click();
+  await page.locator(".free-assembly-layout:not(.fullscreen-active)").waitFor();
+  freeProjector = await createFreeProjector();
+  const touchSession = await page.context().newCDPSession(page);
+  const touchDragPart = async (id) => {
+    await freeCanvas.scrollIntoViewIfNeeded();
+    freeProjector = await createFreeProjector();
+    const source = freeProjector.project(freePartPoint(id, false));
+    await touchSession.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: source.x, y: source.y }] });
+    await page.waitForTimeout(60);
+    const scene = page.locator(".free-drone-scene");
+    const started = await scene.getAttribute("data-dragging-part");
+    const offsetX = Number(await scene.getAttribute("data-drag-offset-x")) || 0;
+    const offsetZ = Number(await scene.getAttribute("data-drag-offset-z")) || 0;
+    const base = DRONE_PART_LAYOUT[id].target;
+    const dragPlaneY = DRONE_PART_LAYOUT[id].table[1] + 0.35;
+    const destination = freeProjector.project([base[0] - offsetX, dragPlaneY, base[2] - offsetZ]);
+    for (let step = 1; step <= 12; step += 1) {
+      await touchSession.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: source.x + (destination.x - source.x) * step / 12, y: source.y + (destination.y - source.y) * step / 12 }],
+      });
+    }
+    await touchSession.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForTimeout(180);
+    const actual = await partState(id).getAttribute("data-installed");
+    if (actual !== "true") {
+      await page.mouse.move(source.x, source.y);
+      await page.waitForTimeout(60);
+      console.error("Touch drag diagnostics", { id, source, destination, started, actual, canvas: await freeCanvas.boundingBox(), scrollY: await page.evaluate(() => window.scrollY), cursor: await page.locator("body").evaluate((element) => element.style.cursor), hitElement: await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.outerHTML.slice(0, 180), source) });
+      await page.screenshot({ path: path.join(artifacts, `touch-failed-${id}.png`), fullPage: true });
+    }
+    check(`${id} installs by mobile touch drag`, actual === "true");
+  };
+  await touchDragPart("frame.bottom");
+  for (const arm of ["frame.arm.0", "frame.arm.1", "frame.arm.2", "frame.arm.3"]) await installArm(arm, touchDragPart);
+  for (const motor of ["motor.0", "motor.1", "motor.2", "motor.3"]) await installMotor(motor, touchDragPart);
+  for (const part of ["stack.hardware", "stack.esc"]) await touchDragPart(part);
+  await page.getByRole("button", { name: "Операции с деталью: Полётный контроллер", exact: true }).click();
+  await partCard.getByRole("button", { name: "Развернуть плату на 180°", exact: true }).click();
+  await touchDragPart("stack.fc");
+  await setStackFasteners(true);
+  for (const part of ["frame.standoffs", "frame.sides", "camera", "vtx"]) await touchDragPart(part);
+  await attachAntenna();
+  for (const part of ["receiver", "capacitor"]) await touchDragPart(part);
+  check("Mobile assembly toast stays visible at the top center of the scene", await page.locator(".assembly-feedback").evaluate((toast) => {
+    const toastRect = toast.getBoundingClientRect();
+    const sceneRect = toast.closest(".free-drone-scene").getBoundingClientRect();
+    return Math.abs((toastRect.left + toastRect.width / 2) - (sceneRect.left + sceneRect.width / 2)) < 2
+      && toastRect.top >= sceneRect.top && toastRect.top >= 0 && toastRect.bottom <= window.innerHeight;
+  }));
+  await page.screenshot({ path: path.join(artifacts, "23-free-mobile-toast.png"), fullPage: true });
+  check("Mobile stack fastening is accessible", await partState("stack.fc").getAttribute("data-fasteners") === "true");
+  await solderWires(defaultWires);
+  await harnessSelect.selectOption("motor.1");
+  const touchHarness = await harnessHandlePoints("motor.1", "arm");
+  await touchSession.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [touchHarness.from] });
+  await page.waitForTimeout(60);
+  for (let step = 1; step <= 10; step += 1) {
+    await touchSession.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: touchHarness.from.x + (touchHarness.to.x - touchHarness.from.x) * step / 10, y: touchHarness.from.y + (touchHarness.to.y - touchHarness.from.y) * step / 10 }],
+    });
+  }
+  await touchSession.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await page.waitForTimeout(120);
+  check("Harness is laid by a mobile touch drag", await harnessWorkspace.getAttribute("data-route") === "arm");
+  await tieHarness("motor.1");
+  await routeHarnesses(HARNESS_IDS.filter((id) => id !== "motor.1"));
+  await touchDragPart("frame.top");
+  await partCard.getByRole("button", { name: "Установить крепёж верхней пластины", exact: true }).click();
+  await touchDragPart("battery");
+  await strapBattery();
+  check("Mobile completes all manual wire connections and routing", await page.locator(".wiring-panel").getAttribute("data-soldered-count") === "27" && await page.locator(".wiring-panel").getAttribute("data-routed-count") === "27");
+  await page.getByRole("button", { name: /Полярность и питание/ }).click();
+  await page.getByRole("button", { name: /КЗ и первое включение/ }).click();
+  await page.getByRole("button", { name: "Подключить аккумулятор" }).click();
+  check("Complete mobile build powers on without propellers", (await page.locator(".free-drone-scene .scene-readout").textContent())?.includes("POWER ON"));
+  check("No powered mobile horizontal overflow", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await page.screenshot({ path: path.join(artifacts, "24-free-mobile-powered.png"), fullPage: true });
+  await page.getByRole("button", { name: "Отключить аккумулятор", exact: true }).click();
+  for (const id of ["propeller.0", "propeller.1", "propeller.2", "propeller.3"]) await installPropeller(id, touchDragPart);
+  check("Mobile flight readiness requires the checklist", await page.locator(".preflight-panel").getAttribute("data-flight-ready") === "false" && await page.locator(".preflight-panel").getAttribute("data-flight-check-count") === "0" && (await page.locator(".free-parts-panel .mono-label").textContent())?.trim() === "24 / 24");
+  for (const label of ["Винты и гайки", "Аккумулятор и провода", "Управление и FPV", "Зона запуска"]) {
+    await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
+  }
+  check("Mobile build reaches flight-ready state after four checks", await page.locator(".preflight-panel").getAttribute("data-flight-ready") === "true" && await page.locator(".preflight-panel").getAttribute("data-flight-check-count") === "4");
+  check("No flight-ready mobile horizontal overflow", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await page.screenshot({ path: path.join(artifacts, "24-free-mobile-flight-ready.png"), fullPage: true });
+
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.getByRole("button", { name: "Самопроверка", exact: true }).click();
+  await page.getByRole("heading", { name: "Самопроверка по устройству стека" }).waitFor();
+  const quizPanel = page.locator(".quiz-panel");
+  check("Quiz opens as a separate workspace", await quizPanel.isVisible());
+  check("Quiz workspace has no 3D scene or lesson controls", await page.locator("canvas").count() === 0 && await page.locator(".mode-switch").count() === 0);
+  await page.screenshot({ path: path.join(artifacts, "30-quiz-workspace.png"), fullPage: true });
+  await quizPanel.getByRole("button", { name: "Начать самопроверку" }).click();
+  check("Quiz starts", await quizPanel.getByRole("heading", { name: "Какой компонент измеряет вращение дрона по трём осям?" }).isVisible());
+  await quizPanel.getByRole("button", { name: "Гироскоп", exact: true }).click();
+  check("Quiz correct feedback", (await quizPanel.locator(".quiz-feedback").textContent())?.includes("Верно"));
+  await quizPanel.getByRole("button", { name: "Следующий вопрос" }).click();
+  check("Quiz second question", await quizPanel.getByRole("heading", { name: "Какова основная задача платы ESC 4-in-1?" }).isVisible());
+  await quizPanel.getByRole("button", { name: "Управляет четырьмя моторами", exact: true }).click();
+  await quizPanel.getByRole("button", { name: "Следующий вопрос" }).click();
+  check("Quiz uses selected video pad", await quizPanel.getByRole("heading", { name: "На какую площадку укладывается видеопровод на F405 V4?" }).isVisible());
+  await quizPanel.getByRole("button", { name: "VO", exact: true }).click();
+  await quizPanel.getByRole("button", { name: "Показать результат" }).click();
+  check("Quiz score is calculated", (await quizPanel.locator(".quiz-result > strong").textContent()) === "3 / 3");
+  await page.screenshot({ path: path.join(artifacts, "09-component-quiz.png"), fullPage: true });
+  await quizPanel.getByRole("button", { name: "Пройти ещё раз" }).click();
+  check("Quiz restart works", await quizPanel.getByRole("heading", { name: "Какой компонент измеряет вращение дрона по трём осям?" }).isVisible());
+  await quizPanel.getByRole("button", { name: "MOSFET", exact: true }).click();
+  check("Quiz wrong feedback", (await quizPanel.locator(".quiz-feedback").textContent())?.includes("правильный ответ: Гироскоп"));
+  check("Soldering lesson stays hidden after quiz", await page.getByRole("button", { name: "Урок пайки", exact: true }).count() === 0);
+
+  const performance = await page.evaluate(async () => {
+    const resources = performance.getEntriesByType("resource");
+    const frameTimes = [];
+    let previous = 0;
+    await new Promise((resolve) => {
+      const frame = (time) => {
+        if (previous) frameTimes.push(time - previous);
+        previous = time;
+        if (frameTimes.length >= 60) resolve(undefined);
+        else requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    });
+    return {
+      requests: resources.length,
+      transferBytes: resources.reduce((sum, entry) => sum + (entry.transferSize || 0), 0),
+      averageFrameMs: frameTimes.reduce((sum, value) => sum + value, 0) / frameTimes.length,
+      horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+    };
+  });
+  check("No desktop horizontal overflow", !performance.horizontalOverflow);
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.waitForTimeout(400);
+  await page.getByRole("button", { name: "Свободная сборка", exact: true }).click();
+  await page.getByRole("button", { name: "Самопроверка", exact: true }).click();
+  await page.getByRole("heading", { name: "Самопроверка по устройству стека" }).waitFor();
+  await quizPanel.getByRole("button", { name: "Начать самопроверку" }).click();
+  await quizPanel.getByRole("button", { name: "Гироскоп", exact: true }).click();
+  check("Mobile quiz answer works", (await quizPanel.locator(".quiz-feedback").textContent())?.includes("Верно"));
+  const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  check("No mobile horizontal overflow", !mobileOverflow);
+  check("Two mobile workspace tabs fit", await page.locator(".workspace-switch").evaluate((element) => element.scrollWidth <= element.clientWidth));
+  check("Soldering lesson stays hidden on mobile", await page.getByRole("button", { name: "Урок пайки", exact: true }).count() === 0);
+  await page.screenshot({ path: path.join(artifacts, "31-mobile-quiz.png"), fullPage: true });
+
+  check("Zero console errors", consoleErrors.length === 0, consoleErrors.join("\n"));
+  check("Zero 404 responses", failedResponses.length === 0, failedResponses.join("\n"));
+  const result = { checks, consoleErrors, failedResponses, performance };
+  await writeFile(path.join(artifacts, "result.json"), JSON.stringify(result, null, 2), "utf8");
+  console.log(JSON.stringify(result, null, 2));
+} finally {
+  if (browser) await browser.close();
+  server.kill();
+}

@@ -1,0 +1,1144 @@
+export const FRAME_ARM_IDS = ["frame.arm.0", "frame.arm.1", "frame.arm.2", "frame.arm.3"] as const;
+export const MOTOR_PART_IDS = ["motor.0", "motor.1", "motor.2", "motor.3"] as const;
+export const FRAME_PART_IDS = ["frame.bottom", ...FRAME_ARM_IDS, "frame.standoffs", "frame.sides", "frame.top"] as const;
+export const STACK_PART_IDS = ["stack.hardware", "stack.esc", "stack.fc"] as const;
+export const PROPELLER_PART_IDS = ["propeller.0", "propeller.1", "propeller.2", "propeller.3"] as const;
+export const DRONE_PART_IDS = [
+  ...FRAME_PART_IDS,
+  ...MOTOR_PART_IDS,
+  ...STACK_PART_IDS,
+  "camera",
+  "vtx",
+  "receiver",
+  "capacitor",
+  "battery",
+  ...PROPELLER_PART_IDS,
+] as const;
+
+export type DronePartId = (typeof DRONE_PART_IDS)[number];
+export type FrameArmId = (typeof FRAME_ARM_IDS)[number];
+export type MotorPartId = (typeof MOTOR_PART_IDS)[number];
+export type PropellerPartId = (typeof PROPELLER_PART_IDS)[number];
+/** Rotation seen from above: clockwise or counter-clockwise. */
+export type SpinDirection = "cw" | "ccw";
+
+/** Neighbouring motors spin in opposite directions, diagonal ones in the same. */
+export const MOTOR_SPIN: Record<MotorPartId, SpinDirection> = { "motor.0": "cw", "motor.1": "ccw", "motor.2": "ccw", "motor.3": "cw" };
+export const PROPELLER_SPIN: Record<PropellerPartId, SpinDirection> = { "propeller.0": "cw", "propeller.1": "ccw", "propeller.2": "ccw", "propeller.3": "cw" };
+export const SPIN_LABELS: Record<SpinDirection, string> = { cw: "CW · по часовой", ccw: "CCW · против часовой" };
+export type DronePartGroup = "frame" | "motors";
+export type DroneSafetyCheck = "polarity" | "continuity";
+export type AssemblyPoint3 = [number, number, number];
+
+export const DRONE_PART_LABELS: Record<DronePartId, string> = {
+  "frame.bottom": "Нижняя пластина",
+  "frame.arm.0": "Луч 1",
+  "frame.arm.1": "Луч 2",
+  "frame.arm.2": "Луч 3",
+  "frame.arm.3": "Луч 4",
+  "frame.standoffs": "Стойки рамы",
+  "frame.sides": "Боковины и крепление камеры",
+  "frame.top": "Верхняя пластина",
+  "motor.0": "Мотор 1",
+  "motor.1": "Мотор 2",
+  "motor.2": "Мотор 3",
+  "motor.3": "Мотор 4",
+  "stack.hardware": "Демпферы и изолирующие стойки",
+  "stack.esc": "Плата ESC",
+  "stack.fc": "Полётный контроллер",
+  camera: "FPV-камера",
+  vtx: "Видеопередатчик",
+  receiver: "Приёмник",
+  capacitor: "Конденсатор",
+  battery: "Аккумулятор",
+  "propeller.0": "Пропеллер 1",
+  "propeller.1": "Пропеллер 2",
+  "propeller.2": "Пропеллер 3",
+  "propeller.3": "Пропеллер 4",
+};
+
+export interface DronePartLayout {
+  target: AssemblyPoint3;
+  table: AssemblyPoint3;
+  tableScale: number;
+  snapRadius: number;
+  ghostCenter: AssemblyPoint3;
+  ghostSize: AssemblyPoint3;
+  ghostRotationY?: number;
+}
+
+const MOTOR_MOUNT_OFFSET = 3.1;
+const motorMount = (index: number): [number, number] => [
+  index < 2 ? MOTOR_MOUNT_OFFSET : -MOTOR_MOUNT_OFFSET,
+  index % 2 === 0 ? MOTOR_MOUNT_OFFSET : -MOTOR_MOUNT_OFFSET,
+];
+
+const armLayout = (index: number, table: AssemblyPoint3): DronePartLayout => {
+  const [x, z] = motorMount(index);
+  return {
+    target: [x / 2, 0, z / 2],
+    table,
+    tableScale: 0.38,
+    snapRadius: 1.25,
+    ghostCenter: [x / 2, 0.5, z / 2],
+    ghostSize: [1.05, 0.7, 4.65],
+    ghostRotationY: Math.atan2(x, z),
+  };
+};
+
+const motorLayout = (index: number, table: AssemblyPoint3): DronePartLayout => {
+  const [x, z] = motorMount(index);
+  return {
+    target: [x, 0.74, z],
+    table,
+    tableScale: 0.72,
+    snapRadius: 1.15,
+    ghostCenter: [x, 1.16, z],
+    ghostSize: [1.05, 1.15, 1.05],
+  };
+};
+
+/** Height of the propeller hub above the motor mount point. */
+const PROPELLER_HUB_HEIGHT = 0.98;
+
+const propellerLayout = (index: number, table: AssemblyPoint3): DronePartLayout => {
+  const [x, z] = motorMount(index);
+  return {
+    target: [x, 0.74 + PROPELLER_HUB_HEIGHT, z],
+    table,
+    tableScale: 0.3,
+    snapRadius: 1.15,
+    ghostCenter: [x, 0.79 + PROPELLER_HUB_HEIGHT, z],
+    ghostSize: [2.9, 0.3, 2.9],
+  };
+};
+
+/** Shared world-space layout for real drag-and-drop assembly and browser verification. */
+export const DRONE_PART_LAYOUT: Record<DronePartId, DronePartLayout> = {
+  "frame.bottom": { target: [0, 0, 0], table: [-4.65, -0.25, 0], tableScale: 0.58, snapRadius: 1.9, ghostCenter: [0, 0.42, 0], ghostSize: [3.95, 0.5, 2.9] },
+  "frame.arm.0": armLayout(0, [-5.55, -0.24, -3.6]),
+  "frame.arm.1": armLayout(1, [-3.55, -0.24, -3.75]),
+  "frame.arm.2": armLayout(2, [-5.55, -0.24, 3.45]),
+  "frame.arm.3": armLayout(3, [-3.55, -0.24, 3.65]),
+  "frame.standoffs": { target: [0, 0, 0], table: [-1.45, -0.17, -4.55], tableScale: 0.38, snapRadius: 1.55, ghostCenter: [0, 1.15, 0], ghostSize: [3.05, 1.75, 2.2] },
+  "frame.sides": { target: [0, 0, 0], table: [2.75, -0.36, -4.3], tableScale: 0.5, snapRadius: 1.45, ghostCenter: [0, 1.05, -0.92], ghostSize: [3.3, 0.9, 0.9] },
+  "frame.top": { target: [0, 0, 0], table: [0.45, -0.69, -4.6], tableScale: 0.55, snapRadius: 1.55, ghostCenter: [0, 1.88, 0], ghostSize: [3.25, 0.45, 2.55] },
+  "motor.0": motorLayout(0, [6.05, -0.08, -3.65]),
+  "motor.1": motorLayout(1, [4.4, -0.08, -4.25]),
+  "motor.2": motorLayout(2, [6.05, -0.08, 3.65]),
+  "motor.3": motorLayout(3, [4.4, -0.08, 4.25]),
+  "stack.hardware": { target: [0, 0, 0], table: [6.4, -0.28, 2.35], tableScale: 0.5, snapRadius: 1.5, ghostCenter: [0, 0.85, 0], ghostSize: [2.7, 0.95, 2.7] },
+  "stack.esc": { target: [0, 0, 0], table: [4.35, -0.36, -1.15], tableScale: 0.55, snapRadius: 1.8, ghostCenter: [0, 0.78, 0], ghostSize: [3.35, 0.7, 3.35] },
+  "stack.fc": { target: [0, 0, 0], table: [6.35, -0.63, -1.6], tableScale: 0.55, snapRadius: 1.8, ghostCenter: [0, 1.32, 0], ghostSize: [3.2, 0.8, 3.2] },
+  camera: { target: [0, 1.28, -1.7], table: [4.45, 0.48, 2.25], tableScale: 1, snapRadius: 1.35, ghostCenter: [0, 1.28, -1.7], ghostSize: [1.25, 1, 1.15] },
+  vtx: { target: [0.82, 1.08, 1.25], table: [1.85, 0.12, 4.35], tableScale: 1, snapRadius: 1.35, ghostCenter: [0.82, 1.45, 1.25], ghostSize: [1.15, 1.6, 1.05] },
+  receiver: { target: [-0.88, 1, 1.25], table: [-0.35, 0.16, 4.5], tableScale: 1, snapRadius: 1.35, ghostCenter: [-0.88, 1.25, 1.25], ghostSize: [0.9, 1.1, 0.85] },
+  capacitor: { target: [-1.2, 0.82, 1.65], table: [0.65, 0.08, 5.25], tableScale: 1, snapRadius: 1.25, ghostCenter: [-1.2, 0.82, 1.65], ghostSize: [0.6, 0.85, 0.6] },
+  battery: { target: [0, 2.35, 0.25], table: [6.1, 0.35, 0.65], tableScale: 0.62, snapRadius: 1.55, ghostCenter: [0, 2.35, 0.25], ghostSize: [2.65, 1.05, 1.8] },
+  "propeller.0": propellerLayout(0, [-6.3, -0.02, 5.1]),
+  "propeller.1": propellerLayout(1, [-5.2, -0.02, 5.25]),
+  "propeller.2": propellerLayout(2, [-2.6, -0.02, 5.2]),
+  "propeller.3": propellerLayout(3, [-1.5, -0.02, 5.3]),
+};
+
+/** Half-extents of the workbench area that dragged parts and boards may not leave. */
+export const ASSEMBLY_TABLE_BOUNDS = { x: 7.2, z: 5.8 } as const;
+
+export function clampToAssemblyTable(point: { x: number; z: number }, scale = 1): { x: number; z: number } {
+  const limitX = ASSEMBLY_TABLE_BOUNDS.x / scale;
+  const limitZ = ASSEMBLY_TABLE_BOUNDS.z / scale;
+  return {
+    x: Math.min(limitX, Math.max(-limitX, point.x)),
+    z: Math.min(limitZ, Math.max(-limitZ, point.z)),
+  };
+}
+
+export function resolveDronePartDrop(id: DronePartId, point: { x: number; z: number }): boolean {
+  const { target, snapRadius } = DRONE_PART_LAYOUT[id];
+  return Math.hypot(point.x - target[0], point.z - target[2]) <= snapRadius;
+}
+
+export const DRONE_WIRE_IDS = [
+  ...Array.from({ length: 4 }, (_, motor) => Array.from({ length: 3 }, (_, phase) => `motor:${motor}:${phase}`)).flat(),
+  ...Array.from({ length: 3 }, (_, index) => `camera:${index}`),
+  ...Array.from({ length: 4 }, (_, index) => `vtx:${index}`),
+  ...Array.from({ length: 4 }, (_, index) => `receiver:${index}`),
+  "capacitor:positive",
+  "capacitor:negative",
+  "xt60:positive",
+  "xt60:negative",
+] as const;
+
+export const FLIGHT_CHECK_IDS = ["propellers", "battery", "control", "area"] as const;
+export type FlightCheckId = (typeof FLIGHT_CHECK_IDS)[number];
+
+export interface PartAssemblyState {
+  installed: boolean;
+  /** Protects an installed part from accidental removal; set on installation. */
+  locked: boolean;
+  /** Rotation about the vertical axis in degrees; only 0 fits the mount. */
+  orientation?: number;
+  fastenersInstalled?: boolean;
+  /** Screw set picked for a motor; null until the user chooses one. */
+  screwLength?: MotorScrewLength | null;
+  threadlockerApplied?: boolean;
+  /** Battery balance lead tucked under the strap, away from the propellers. */
+  balanceLeadTucked?: boolean;
+  /** VTX antenna screwed on; the transmitter must never be powered without it. */
+  antennaInstalled?: boolean;
+  /** Motor an installed propeller sits on; any motor with the same spin direction fits. */
+  mountId?: MotorPartId | null;
+}
+
+export const MOTOR_SCREW_LENGTHS = ["m3x8", "m3x10"] as const;
+export type MotorScrewLength = (typeof MOTOR_SCREW_LENGTHS)[number];
+export const MOTOR_SCREW_LABELS: Record<MotorScrewLength, string> = { m3x8: "M3×8 мм", m3x10: "M3×10 мм" };
+/** Arm thickness plus the thread depth of the motor base: anything longer reaches the winding. */
+const MOTOR_SCREW_FIT: MotorScrewLength = "m3x8";
+
+/** Parts that lie on the workbench turned the wrong way round at the start. */
+const INITIAL_ORIENTATION: Record<FrameArmId | MotorPartId | "stack.fc", number> = {
+  "stack.fc": 180,
+  "frame.arm.0": 0,
+  "frame.arm.1": 180,
+  "frame.arm.2": 180,
+  "frame.arm.3": 0,
+  "motor.0": 180,
+  "motor.1": 0,
+  "motor.2": 0,
+  "motor.3": 180,
+};
+
+export function isFrameArmId(id: DronePartId): id is FrameArmId {
+  return (FRAME_ARM_IDS as readonly DronePartId[]).includes(id);
+}
+
+export function isPropellerPartId(id: DronePartId): id is PropellerPartId {
+  return (PROPELLER_PART_IDS as readonly DronePartId[]).includes(id);
+}
+
+export function isMotorPartId(id: DronePartId): id is MotorPartId {
+  return (MOTOR_PART_IDS as readonly DronePartId[]).includes(id);
+}
+
+function createPartState(id: DronePartId): PartAssemblyState {
+  if (isFrameArmId(id)) return { installed: false, locked: false, orientation: INITIAL_ORIENTATION[id], fastenersInstalled: false };
+  if (id === "frame.top") return { installed: false, locked: false, fastenersInstalled: false };
+  if (id === "battery") return { installed: false, locked: false, fastenersInstalled: false, balanceLeadTucked: false };
+  if (id === "vtx") return { installed: false, locked: false, antennaInstalled: false };
+  if (isPropellerPartId(id)) return { installed: false, locked: false, fastenersInstalled: false, mountId: null };
+  if (isMotorPartId(id)) return { installed: false, locked: false, orientation: INITIAL_ORIENTATION[id], fastenersInstalled: false, screwLength: null, threadlockerApplied: false };
+  if (id === "stack.fc") return { installed: false, locked: false, orientation: INITIAL_ORIENTATION[id], fastenersInstalled: false };
+  return { installed: false, locked: false };
+}
+
+/** Wire bundles that are laid along a route and tied down as one. */
+export const HARNESS_IDS = [...MOTOR_PART_IDS, "camera", "vtx", "receiver", "power"] as const;
+export type HarnessId = (typeof HARNESS_IDS)[number];
+
+export const HARNESS_LABELS: Record<HarnessId, string> = {
+  "motor.0": "Жгут мотора 1",
+  "motor.1": "Жгут мотора 2",
+  "motor.2": "Жгут мотора 3",
+  "motor.3": "Жгут мотора 4",
+  camera: "Жгут камеры",
+  vtx: "Жгут видеопередатчика",
+  receiver: "Жгут приёмника",
+  power: "Силовой ввод",
+};
+
+export interface HarnessState {
+  /** Route the bundle is laid along; null while it hangs loose. */
+  routeId: string | null;
+  tied: boolean;
+}
+
+export interface HarnessRoute {
+  id: string;
+  label: string;
+  /** What is wrong with this route; null for the one that passes inspection. */
+  defect: string | null;
+  /** Point the bundle passes through and where its tie goes. */
+  anchor: AssemblyPoint3;
+}
+
+const motorHarnessRoutes = (index: number): HarnessRoute[] => {
+  const [x, z] = motorMount(index);
+  const length = Math.hypot(x, z);
+  const [sideX, sideZ] = [-z / length, x / length];
+  return [
+    {
+      id: "taut",
+      label: "Напрямую над лучом, внатяг",
+      defect: "Провод натянут: вибрация или удар оторвут площадку. Оставьте небольшой запас длины.",
+      anchor: [0.45 * x + 0.85 * sideX, 0.95, 0.45 * z + 0.85 * sideZ],
+    },
+    { id: "arm", label: "По центру луча, с небольшим запасом", defect: null, anchor: [0.55 * x, 0.56, 0.55 * z] },
+    {
+      id: "loop",
+      label: "Петлёй сбоку от луча",
+      defect: "Петля выступает за луч в зону пропеллера: винт перерубит провод.",
+      anchor: [0.7 * x - 0.95 * sideX, 0.62, 0.7 * z - 0.95 * sideZ],
+    },
+  ];
+};
+
+/** Candidate routes of every harness; exactly one of each passes inspection. */
+export const HARNESS_ROUTES: Record<HarnessId, HarnessRoute[]> = {
+  "motor.0": motorHarnessRoutes(0),
+  "motor.1": motorHarnessRoutes(1),
+  "motor.2": motorHarnessRoutes(2),
+  "motor.3": motorHarnessRoutes(3),
+  camera: [
+    { id: "over", label: "Поверх стойки, под верхнюю пластину", defect: "Кабель попадает под верхнюю пластину: её крепёж передавит провода.", anchor: [0.7, 1.86, -1.0] },
+    { id: "short", label: "Коротко от камеры к площадкам FC", defect: null, anchor: [0, 1.33, -1.3] },
+    { id: "loose", label: "Свободной петлёй перед рамой", defect: "Провод болтается: зацепится при аварии и оторвётся от площадок.", anchor: [-0.8, 1.05, -1.75] },
+  ],
+  vtx: [
+    { id: "short", label: "Коротко к площадкам FC, вдоль задней стойки", defect: null, anchor: [0.45, 1.22, 1.05] },
+    { id: "usb", label: "Через разъём USB полётного контроллера", defect: "Жгут перекрывает USB: плату не подключить к компьютеру.", anchor: [1.35, 1.3, 0.35] },
+    { id: "edge", label: "Внатяг через край платы", defect: "Провод натянут и трётся об острый край платы.", anchor: [-0.1, 1.45, 1.75] },
+  ],
+  receiver: [
+    { id: "side", label: "Петлёй сбоку от стека", defect: "Провод болтается и закрывает боковой разъём платы.", anchor: [-1.4, 1.1, 0.4] },
+    { id: "free", label: "Жгут уложен, антенны оставлены свободными", defect: "Антенны не закреплены: попадут в пропеллеры и ухудшат связь.", anchor: [-1.45, 1.25, 1.9] },
+    { id: "short", label: "Коротко к площадкам FC, антенны на задней стойке", defect: null, anchor: [-0.55, 1.2, 1.0] },
+  ],
+  power: [
+    { id: "edge", label: "По кромке нижней пластины", defect: "Оголённый участок у площадок касается карбона: карбон проводит ток, возможно короткое замыкание.", anchor: [-0.75, 0.56, 2.2] },
+    { id: "loop", label: "Свободной петлёй за рамой", defect: "Силовой провод болтается и выступает в зону пропеллеров.", anchor: [0.9, 0.7, 2.5] },
+    { id: "short", label: "Коротко к площадкам питания, вплотную к раме", defect: null, anchor: [0, 0.72, 1.9] },
+  ],
+};
+
+/** Height at which route markers and the drag point float above the drone, clear of every part. */
+export const HARNESS_MARKER_HEIGHT = 3.05;
+export const HARNESS_SNAP_RADIUS = 0.38;
+/** How far outside its markers, away from the frame centre, an unrouted drag point waits. */
+const HARNESS_HOME_OFFSET = 1.4;
+
+/** Where the drag point of a harness rests before any route is chosen. */
+export function getHarnessHandleHome(id: HarnessId): AssemblyPoint3 {
+  const anchors = HARNESS_ROUTES[id].map((route) => route.anchor);
+  const centre = (axis: 0 | 2) => anchors.reduce((sum, anchor) => sum + anchor[axis], 0) / anchors.length;
+  const [x, z] = [centre(0), centre(2)];
+  const outward = 1 + HARNESS_HOME_OFFSET / Math.hypot(x, z);
+  return [x * outward, HARNESS_MARKER_HEIGHT, z * outward];
+}
+
+/** Route whose marker lies under a dropped drag point, if any. */
+export function resolveHarnessDrop(id: HarnessId, point: { x: number; z: number }): string | null {
+  const hit = HARNESS_ROUTES[id].find((route) => Math.hypot(point.x - route.anchor[0], point.z - route.anchor[2]) <= HARNESS_SNAP_RADIUS);
+  return hit ? hit.id : null;
+}
+
+export function createHarnessStates(): Record<HarnessId, HarnessState> {
+  return Object.fromEntries(HARNESS_IDS.map((id) => [id, { routeId: null, tied: false }])) as Record<HarnessId, HarnessState>;
+}
+
+export type Polarity = "positive" | "negative";
+export const POLARITIES: readonly Polarity[] = ["positive", "negative"];
+
+/** The battery lead: two wires soldered into the XT60 connector and closed with heat-shrink. */
+export interface PowerLeadState {
+  heatshrinkFitted: boolean;
+  /** Which battery wires are soldered into the connector. */
+  connector: Record<Polarity, boolean>;
+  insulated: boolean;
+}
+
+export function createPowerLeadState(): PowerLeadState {
+  return { heatshrinkFitted: false, connector: { positive: false, negative: false }, insulated: false };
+}
+
+export interface FreeAssemblyState {
+  parts: Record<DronePartId, PartAssemblyState>;
+  solderedWires: Record<string, boolean>;
+  harnesses: Record<HarnessId, HarnessState>;
+  xt60: PowerLeadState;
+  capacitorInsulated: boolean;
+  flightChecks: Record<FlightCheckId, boolean>;
+  polarityChecked: boolean;
+  continuityChecked: boolean;
+  powerTested: boolean;
+  poweredOn: boolean;
+}
+
+export function createSolderedWires(): Record<string, boolean> {
+  return Object.fromEntries(DRONE_WIRE_IDS.map((id) => [id, false]));
+}
+
+/** Everything that soldering produces; replaced as a whole when the wiring is started over. */
+export function createWiringState(): Pick<FreeAssemblyState, "solderedWires" | "harnesses" | "xt60" | "capacitorInsulated"> {
+  return {
+    solderedWires: createSolderedWires(),
+    harnesses: createHarnessStates(),
+    xt60: createPowerLeadState(),
+    capacitorInsulated: false,
+  };
+}
+
+export function createFlightChecks(): Record<FlightCheckId, boolean> {
+  return Object.fromEntries(FLIGHT_CHECK_IDS.map((id) => [id, false])) as Record<FlightCheckId, boolean>;
+}
+
+export function createFreeAssemblyState(): FreeAssemblyState {
+  return {
+    parts: Object.fromEntries(DRONE_PART_IDS.map((id) => [id, createPartState(id)])) as Record<DronePartId, PartAssemblyState>,
+    ...createWiringState(),
+    flightChecks: createFlightChecks(),
+    polarityChecked: false,
+    continuityChecked: false,
+    powerTested: false,
+    poweredOn: false,
+  };
+}
+
+export function isDronePartInstalled(state: FreeAssemblyState, id: DronePartId | DronePartGroup): boolean {
+  if (id === "frame") return FRAME_PART_IDS.every((partId) => state.parts[partId].installed);
+  if (id === "motors") return MOTOR_PART_IDS.every((partId) => state.parts[partId].installed);
+  return state.parts[id].installed;
+}
+
+export function getWireOwnerPart(wireId: string): DronePartId | "xt60" {
+  if (wireId.startsWith("motor:")) return `motor.${wireId.split(":")[1]}` as DronePartId;
+  return wireId.split(":")[0] as DronePartId | "xt60";
+}
+
+/** The stack board a wire is soldered to: power and motor wires go to the ESC, signal wires to the FC. */
+export function getWireBoard(wireId: string): "stack.esc" | "stack.fc" {
+  const group = wireId.split(":")[0];
+  return group === "motor" || group === "capacitor" || group === "xt60" ? "stack.esc" : "stack.fc";
+}
+
+const CAPACITOR_WIRE_IDS = ["capacitor:positive", "capacitor:negative"] as const;
+
+export function getWireHarness(wireId: string): HarnessId {
+  const [group, index] = wireId.split(":");
+  if (group === "motor") return `motor.${index}` as HarnessId;
+  return group === "capacitor" || group === "xt60" ? "power" : (group as HarnessId);
+}
+
+export function getHarnessWireIds(id: HarnessId): string[] {
+  return DRONE_WIRE_IDS.filter((wireId) => getWireHarness(wireId) === id);
+}
+
+export function isWireRouted(state: FreeAssemblyState, wireId: string): boolean {
+  return state.harnesses[getWireHarness(wireId)].tied;
+}
+
+export function getHarnessRoute(state: FreeAssemblyState, id: HarnessId): HarnessRoute | null {
+  return HARNESS_ROUTES[id].find((route) => route.id === state.harnesses[id].routeId) ?? null;
+}
+
+export function isDroneWireOwnerInstalled(state: FreeAssemblyState, wireId: string): boolean {
+  const owner = getWireOwnerPart(wireId);
+  return owner === "xt60" ? state.parts["stack.esc"].installed : state.parts[owner].installed;
+}
+
+const DIRECT_PREREQUISITES: Partial<Record<DronePartId, DronePartId[]>> = {
+  "frame.arm.0": ["frame.bottom"],
+  "frame.arm.1": ["frame.bottom"],
+  "frame.arm.2": ["frame.bottom"],
+  "frame.arm.3": ["frame.bottom"],
+  "frame.standoffs": ["frame.bottom"],
+  "frame.sides": ["frame.standoffs"],
+  "frame.top": ["frame.bottom"],
+  "motor.0": ["frame.arm.0"],
+  "motor.1": ["frame.arm.1"],
+  "motor.2": ["frame.arm.2"],
+  "motor.3": ["frame.arm.3"],
+  "stack.hardware": ["frame.bottom"],
+  "stack.esc": ["stack.hardware"],
+  "stack.fc": ["stack.esc"],
+  camera: ["frame.sides"],
+  vtx: ["frame.bottom"],
+  receiver: ["frame.bottom"],
+  capacitor: ["frame.bottom"],
+  battery: ["frame.top"],
+};
+
+/** Both boards sit on the frame; wiring and inspection need them, fastened or not. */
+export function isStackInstalled(state: FreeAssemblyState): boolean {
+  return state.parts["stack.esc"].installed && state.parts["stack.fc"].installed;
+}
+
+export function isStackSecured(state: FreeAssemblyState): boolean {
+  return isStackInstalled(state) && Boolean(state.parts["stack.fc"].fastenersInstalled);
+}
+
+export function getMissingDroneWires(state: FreeAssemblyState): string[] {
+  return DRONE_WIRE_IDS.filter((id) => !state.solderedWires[id]);
+}
+
+export function getMissingRoutedWires(state: FreeAssemblyState): string[] {
+  return DRONE_WIRE_IDS.filter((id) => !isWireRouted(state, id));
+}
+
+export function isDroneRoutingComplete(state: FreeAssemblyState): boolean {
+  return getMissingRoutedWires(state).length === 0;
+}
+
+export function getMissingDroneParts(state: FreeAssemblyState): DronePartId[] {
+  return DRONE_PART_IDS.filter((id) => !state.parts[id].installed);
+}
+
+function getMissingPowerTestParts(state: FreeAssemblyState): DronePartId[] {
+  return getMissingDroneParts(state).filter((id) => !isPropellerPartId(id));
+}
+
+export function anyPropellerInstalled(state: FreeAssemblyState): boolean {
+  return PROPELLER_PART_IDS.some((id) => state.parts[id].installed);
+}
+
+/** All four propellers are on their motors with the nuts tightened. */
+export function arePropellersSecured(state: FreeAssemblyState): boolean {
+  return PROPELLER_PART_IDS.every((id) => state.parts[id].installed && state.parts[id].fastenersInstalled);
+}
+
+export function getPropellerOnMotor(state: FreeAssemblyState, motorId: MotorPartId): PropellerPartId | null {
+  return PROPELLER_PART_IDS.find((id) => state.parts[id].installed && state.parts[id].mountId === motorId) ?? null;
+}
+
+/** Motor a propeller lands on when no mount is named: the one with its own number. */
+export function getDefaultPropellerMount(id: PropellerPartId): MotorPartId {
+  return MOTOR_PART_IDS[PROPELLER_PART_IDS.indexOf(id)]!;
+}
+
+/** Motor whose shaft lies under a dropped propeller, whatever its spin direction. */
+export function resolvePropellerDrop(point: { x: number; z: number }): MotorPartId | null {
+  const index = PROPELLER_PART_IDS.findIndex((id) => resolveDronePartDrop(id, point));
+  return index < 0 ? null : MOTOR_PART_IDS[index]!;
+}
+
+/** Point an installed part sits at; a propeller follows the motor it was put on. */
+export function getInstalledTarget(part: PartAssemblyState, id: DronePartId): AssemblyPoint3 {
+  if (!part.mountId) return DRONE_PART_LAYOUT[id].target;
+  return DRONE_PART_LAYOUT[PROPELLER_PART_IDS[MOTOR_PART_IDS.indexOf(part.mountId)]!].target;
+}
+
+export function getDronePartBlockReason(state: FreeAssemblyState, id: DronePartId, mountId?: MotorPartId): string | null {
+  if (state.parts[id].installed) return null;
+  const missingPrerequisites = (DIRECT_PREREQUISITES[id] ?? []).filter((partId) => !state.parts[partId].installed);
+  if (missingPrerequisites.length > 0) {
+    return `Сначала установите: ${missingPrerequisites.map((partId) => DRONE_PART_LABELS[partId]).join(", ")}.`;
+  }
+  if (isFrameArmId(id) && state.parts[id].orientation !== 0) {
+    return `«${DRONE_PART_LABELS[id]}» развёрнут: площадка мотора должна смотреть наружу. Разверните луч в карточке детали.`;
+  }
+  const looseArms = (DIRECT_PREREQUISITES[id] ?? []).filter((partId) => isFrameArmId(partId) && !state.parts[partId].fastenersInstalled);
+  if (looseArms.length > 0) {
+    return `Сначала закрепите на нижней пластине: ${looseArms.map((partId) => DRONE_PART_LABELS[partId]).join(", ")}.`;
+  }
+  if (isMotorPartId(id) && state.parts[id].orientation !== 0) {
+    return `«${DRONE_PART_LABELS[id]}» развёрнут проводами наружу: они должны идти вдоль луча к центру рамы. Разверните мотор в карточке детали.`;
+  }
+  if (id === "stack.fc" && state.parts[id].orientation !== 0) {
+    return `«${DRONE_PART_LABELS[id]}» развёрнут: стрелка на плате должна смотреть вперёд, к камере, иначе USB и кнопки будут закрыты. Разверните плату в карточке детали.`;
+  }
+  if (id === "frame.top") {
+    const internalParts = getMissingDroneParts(state).filter((partId) => partId !== "frame.top" && partId !== "battery" && !isPropellerPartId(partId));
+    if (internalParts.length > 0) {
+      return `Верхняя пластина закрывает внутренний монтаж. Завершите: ${internalParts.map((partId) => DRONE_PART_LABELS[partId]).join(", ")}.`;
+    }
+    const motorMountReason = getMotorMountBlockReason(state);
+    if (motorMountReason) return motorMountReason;
+    if (!isStackSecured(state)) return "Перед закрытием рамы установите крепёж стека: платы должны быть закреплены.";
+    const missingWires = getMissingDroneWires(state).length;
+    if (missingWires > 0) return `Верхняя пластина закроет стек. Сначала припаяйте все провода — осталось: ${missingWires}.`;
+    const looseHarnesses = HARNESS_IDS.filter((harnessId) => !state.harnesses[harnessId].tied);
+    if (looseHarnesses.length > 0) return `Перед закрытием рамы уложите и закрепите стяжкой: ${looseHarnesses.map((harnessId) => HARNESS_LABELS[harnessId]).join(", ")}.`;
+  }
+  if (id === "battery" && !state.parts["frame.top"].fastenersInstalled) return "Сначала установите крепёж верхней пластины: аккумулятор держится на ней.";
+  if (isPropellerPartId(id)) {
+    const missingParts = getMissingPowerTestParts(state);
+    if (missingParts.length > 0) return `Перед установкой пропеллеров завершите сборку: ${missingParts.map((partId) => DRONE_PART_LABELS[partId]).join(", ")}.`;
+    if (!state.powerTested) return "Сначала выполните пробное включение без пропеллеров и отключите аккумулятор.";
+    if (state.poweredOn) return "Перед установкой пропеллеров отключите аккумулятор.";
+    if (mountId) {
+      if (PROPELLER_SPIN[id] !== MOTOR_SPIN[mountId]) {
+        return `«${DRONE_PART_LABELS[id]}» (${SPIN_LABELS[PROPELLER_SPIN[id]]}) не подходит: «${DRONE_PART_LABELS[mountId]}» вращается ${MOTOR_SPIN[mountId] === "cw" ? "по часовой" : "против часовой"}. С чужим направлением винт толкает воздух вверх, и дрон перевернётся на взлёте.`;
+      }
+      const occupant = getPropellerOnMotor(state, mountId);
+      if (occupant) return `На «${DRONE_PART_LABELS[mountId]}» уже стоит «${DRONE_PART_LABELS[occupant]}».`;
+    }
+  }
+  return null;
+}
+
+function getCascadeRemovalIds(state: FreeAssemblyState, id: DronePartId): Set<DronePartId> {
+  const removed = new Set<DronePartId>([id]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const partId of DRONE_PART_IDS) {
+      if (!state.parts[partId].installed || removed.has(partId)) continue;
+      const mountId = state.parts[partId].mountId;
+      if ((DIRECT_PREREQUISITES[partId] ?? []).some((prerequisite) => removed.has(prerequisite)) || (mountId && removed.has(mountId))) {
+        removed.add(partId);
+        changed = true;
+      }
+    }
+  }
+  return removed;
+}
+
+export function getDronePartRemovalBlockReason(state: FreeAssemblyState, id: DronePartId): string | null {
+  if (!state.parts[id].installed) return null;
+  if (state.parts[id].locked) return `Сначала разблокируйте «${DRONE_PART_LABELS[id]}» в списке узлов.`;
+  if (state.poweredOn) return "Перед демонтажем отключите аккумулятор.";
+  const removed = getCascadeRemovalIds(state, id);
+  const fastened = ([...PROPELLER_PART_IDS, "battery", "frame.top", "stack.fc", ...MOTOR_PART_IDS, ...FRAME_ARM_IDS] as DronePartId[]).filter((partId) => removed.has(partId) && state.parts[partId].fastenersInstalled);
+  if (fastened.length > 0) return `Сначала снимите крепёж: ${fastened.map((partId) => DRONE_PART_LABELS[partId]).join(", ")}.`;
+  return null;
+}
+
+/** Installs or removes a part. A propeller may name the motor it is put on; by default it takes the one with its own number. */
+export function setDronePartInstalled(state: FreeAssemblyState, id: DronePartId, installed: boolean, mountId?: MotorPartId): FreeAssemblyState {
+  const mount = isPropellerPartId(id) ? mountId ?? getDefaultPropellerMount(id) : undefined;
+  if (state.parts[id].installed === installed || (installed && getDronePartBlockReason(state, id, mount)) || (!installed && getDronePartRemovalBlockReason(state, id))) return state;
+  const removed = installed ? new Set<DronePartId>() : getCascadeRemovalIds(state, id);
+  const parts: Record<DronePartId, PartAssemblyState> = { ...state.parts, [id]: { ...state.parts[id], installed, locked: installed, ...(mount ? { mountId: installed ? mount : null } : {}) } };
+  const solderedWires = { ...state.solderedWires };
+  if (!installed) {
+    for (const partId of removed) {
+      const part = state.parts[partId];
+      parts[partId] = { ...part, installed: false, locked: false, ...(part.threadlockerApplied ? { threadlockerApplied: false } : {}), ...(part.mountId ? { mountId: null } : {}) };
+    }
+    for (const wireId of DRONE_WIRE_IDS) {
+      const owner = getWireOwnerPart(wireId);
+      if (removed.has(getWireBoard(wireId)) || (owner !== "xt60" && removed.has(owner))) {
+        solderedWires[wireId] = false;
+      }
+    }
+  }
+  return withLooseHarnessesReset({
+    parts,
+    solderedWires,
+    harnesses: state.harnesses,
+    xt60: state.xt60,
+    capacitorInsulated: state.capacitorInsulated && CAPACITOR_WIRE_IDS.every((wireId) => solderedWires[wireId]),
+    flightChecks: createFlightChecks(),
+    polarityChecked: false,
+    continuityChecked: false,
+    powerTested: isPropellerPartId(id) ? state.powerTested : false,
+    poweredOn: false,
+  });
+}
+
+export function setDronePartLocked(state: FreeAssemblyState, id: DronePartId, locked: boolean): FreeAssemblyState {
+  const part = state.parts[id];
+  if (!part.installed || part.locked === locked) return state;
+  return { ...state, parts: { ...state.parts, [id]: { ...part, locked } } };
+}
+
+/** Turns a part that still lies on the workbench by half a turn. */
+export function rotateDronePart(state: FreeAssemblyState, id: DronePartId): FreeAssemblyState {
+  const part = state.parts[id];
+  if (part.installed || part.orientation === undefined) return state;
+  return { ...state, parts: { ...state.parts, [id]: { ...part, orientation: (part.orientation + 180) % 360 } } };
+}
+
+function getArmMotorId(id: FrameArmId): DronePartId {
+  return MOTOR_PART_IDS[FRAME_ARM_IDS.indexOf(id)]!;
+}
+
+export function getArmFastenerBlockReason(state: FreeAssemblyState, id: FrameArmId, fastened: boolean): string | null {
+  if (!state.parts[id].installed) return "Сначала установите луч на нижнюю пластину.";
+  if (fastened) return null;
+  if (state.poweredOn) return "Перед демонтажем отключите аккумулятор.";
+  const motorId = getArmMotorId(id);
+  if (state.parts[motorId].installed) return `Сначала снимите «${DRONE_PART_LABELS[motorId]}»: он закрывает крепёж луча.`;
+  return null;
+}
+
+/** Installs or removes the whole screw set that holds an arm on the bottom plate. */
+export function setArmFasteners(state: FreeAssemblyState, id: FrameArmId, fastened: boolean): FreeAssemblyState {
+  const part = state.parts[id];
+  if (Boolean(part.fastenersInstalled) === fastened || getArmFastenerBlockReason(state, id, fastened)) return state;
+  return {
+    ...state,
+    parts: { ...state.parts, [id]: { ...part, fastenersInstalled: fastened } },
+    flightChecks: createFlightChecks(),
+    polarityChecked: false,
+    continuityChecked: false,
+    powerTested: false,
+    poweredOn: false,
+  };
+}
+
+function getMotorArmId(id: MotorPartId): FrameArmId {
+  return FRAME_ARM_IDS[MOTOR_PART_IDS.indexOf(id)]!;
+}
+
+function hasLongMotorScrews(part: PartAssemblyState): boolean {
+  return Boolean(part.fastenersInstalled) && part.screwLength !== MOTOR_SCREW_FIT;
+}
+
+/** True when the installed screw set is long enough to press on the stator winding. */
+export function isMotorWindingTouched(state: FreeAssemblyState, id: MotorPartId): boolean {
+  return hasLongMotorScrews(state.parts[id]);
+}
+
+function describeLongMotorScrews(state: FreeAssemblyState, id: MotorPartId): string {
+  const { screwLength } = state.parts[id];
+  return `«${DRONE_PART_LABELS[id]}»: винты ${screwLength ? MOTOR_SCREW_LABELS[screwLength] : ""} упираются в обмотку. Снимите крепёж и выберите ${MOTOR_SCREW_LABELS[MOTOR_SCREW_FIT]}.`;
+}
+
+/** Why the installed motors are not ready for a closed frame or power: loose mounts or screws that reach the winding. */
+export function getMotorMountBlockReason(state: FreeAssemblyState): string | null {
+  const installed = MOTOR_PART_IDS.filter((id) => state.parts[id].installed);
+  const loose = installed.filter((id) => !state.parts[id].fastenersInstalled);
+  if (loose.length > 0) return `Закрепите моторы комплектом винтов: ${loose.map((id) => DRONE_PART_LABELS[id]).join(", ")}.`;
+  const touched = installed.find((id) => isMotorWindingTouched(state, id));
+  return touched ? describeLongMotorScrews(state, touched) : null;
+}
+
+export function areMotorsSecured(state: FreeAssemblyState): boolean {
+  return MOTOR_PART_IDS.every((id) => state.parts[id].installed) && getMotorMountBlockReason(state) === null;
+}
+
+export function setMotorScrewLength(state: FreeAssemblyState, id: MotorPartId, screwLength: MotorScrewLength): FreeAssemblyState {
+  const part = state.parts[id];
+  if (!part.installed || part.fastenersInstalled || part.screwLength === screwLength || !MOTOR_SCREW_LENGTHS.includes(screwLength)) return state;
+  return { ...state, parts: { ...state.parts, [id]: { ...part, screwLength } } };
+}
+
+export function applyMotorThreadlocker(state: FreeAssemblyState, id: MotorPartId): FreeAssemblyState {
+  const part = state.parts[id];
+  if (!part.installed || part.fastenersInstalled || part.threadlockerApplied || !part.screwLength) return state;
+  return { ...state, parts: { ...state.parts, [id]: { ...part, threadlockerApplied: true } } };
+}
+
+export function getMotorFastenerBlockReason(state: FreeAssemblyState, id: MotorPartId, fastened: boolean): string | null {
+  const part = state.parts[id];
+  if (!part.installed) return `Сначала установите мотор на «${DRONE_PART_LABELS[getMotorArmId(id)]}».`;
+  if (fastened) {
+    if (!part.screwLength) return "Сначала выберите длину винтов.";
+    return part.threadlockerApplied ? null : "Сначала нанесите фиксатор резьбы на винты.";
+  }
+  if (state.poweredOn) return "Перед демонтажем отключите аккумулятор.";
+  const propeller = getPropellerOnMotor(state, id);
+  if (propeller) return `Сначала снимите «${DRONE_PART_LABELS[propeller]}» с этого мотора.`;
+  return null;
+}
+
+/** Installs or removes the four motor screws as one set; removal wipes the threadlocker. */
+export function setMotorFasteners(state: FreeAssemblyState, id: MotorPartId, fastened: boolean): FreeAssemblyState {
+  const part = state.parts[id];
+  if (Boolean(part.fastenersInstalled) === fastened || getMotorFastenerBlockReason(state, id, fastened)) return state;
+  return {
+    ...state,
+    parts: { ...state.parts, [id]: { ...part, fastenersInstalled: fastened, threadlockerApplied: fastened } },
+    flightChecks: createFlightChecks(),
+    polarityChecked: false,
+    continuityChecked: false,
+    powerTested: false,
+    poweredOn: false,
+  };
+}
+
+/** Another motor's mount under a dropped motor, if the drop landed there instead of on its own arm. */
+export function getWrongMountDropReason(state: FreeAssemblyState, id: DronePartId, point: { x: number; z: number }): string | null {
+  if (!isMotorPartId(id) || state.parts[id].installed) return null;
+  const other = MOTOR_PART_IDS.find((motorId) => motorId !== id && resolveDronePartDrop(motorId, point));
+  if (!other) return null;
+  return `«${DRONE_PART_LABELS[id]}» ставится на «${DRONE_PART_LABELS[getMotorArmId(id)]}»: его провода идут к своим площадкам ESC. Здесь место для «${DRONE_PART_LABELS[other]}».`;
+}
+
+export type PartOperationKind = "rotate" | "threadlock" | "fasten" | "unfasten" | "tuck" | "attach" | "detach";
+
+export interface PartOperationChoice {
+  label: string;
+  options: Array<{ id: string; label: string }>;
+  selected: string | null;
+}
+
+export interface PartOperationCheck {
+  label: string;
+  passed: boolean;
+}
+
+/** Facts about the scene that the pure rules cannot see in the assembly state. */
+export interface PartOperationContext {
+  /** False while the FC or ESC board is slid away from the stack for inspection. */
+  stackDocked: boolean;
+}
+
+const DEFAULT_OPERATION_CONTEXT: PartOperationContext = { stackDocked: true };
+
+export interface PartOperation {
+  status: string;
+  action: { kind: PartOperationKind; label: string } | null;
+  /** True while the action is needed before the assembly can continue. */
+  pending: boolean;
+  blockReason: string | null;
+  choice?: PartOperationChoice;
+  checks?: PartOperationCheck[];
+}
+
+export function getStackFastenerBlockReason(state: FreeAssemblyState, fastened: boolean, context: PartOperationContext = DEFAULT_OPERATION_CONTEXT): string | null {
+  if (!isStackInstalled(state)) return "Сначала установите плату ESC и полётный контроллер.";
+  if (fastened) return context.stackDocked ? null : "Состыкуйте платы стека перед установкой крепежа.";
+  return state.poweredOn ? "Перед демонтажем отключите аккумулятор." : null;
+}
+
+/** Installs or removes the nut set that clamps the FC on its dampers; soldered wires stay in place. */
+export function setStackFasteners(state: FreeAssemblyState, fastened: boolean, context: PartOperationContext = DEFAULT_OPERATION_CONTEXT): FreeAssemblyState {
+  const part = state.parts["stack.fc"];
+  if (Boolean(part.fastenersInstalled) === fastened || getStackFastenerBlockReason(state, fastened, context)) return state;
+  return {
+    ...state,
+    parts: { ...state.parts, "stack.fc": { ...part, fastenersInstalled: fastened } },
+    flightChecks: createFlightChecks(),
+    polarityChecked: false,
+    continuityChecked: false,
+    powerTested: false,
+    poweredOn: false,
+  };
+}
+
+function getFlightControllerOperation(state: FreeAssemblyState, context: PartOperationContext): PartOperation {
+  const part = state.parts["stack.fc"];
+  const aligned = part.orientation === 0;
+  const checks: PartOperationCheck[] = [
+    { label: "Демпферы и изолирующие стойки на месте", passed: state.parts["stack.hardware"].installed },
+    { label: "Платы состыкованы, FC не касается ESC", passed: part.installed && context.stackDocked },
+    { label: "Стрелка FC вперёд, USB и кнопки доступны", passed: aligned },
+    { label: "Крепёж верхней платы установлен", passed: Boolean(part.fastenersInstalled) },
+  ];
+  if (!part.installed) {
+    return {
+      status: aligned ? "На столе · стрелка смотрит вперёд" : "На столе · стрелка смотрит назад",
+      action: { kind: "rotate", label: "Развернуть плату на 180°" },
+      pending: !aligned,
+      blockReason: getDronePartBlockReason(state, "stack.fc"),
+      checks,
+    };
+  }
+  return part.fastenersInstalled
+    ? { status: "Установлен · стек закреплён", action: { kind: "unfasten", label: "Снять крепёж стека" }, pending: false, blockReason: getStackFastenerBlockReason(state, false, context), checks }
+    : { status: "Установлен · платы не закреплены", action: { kind: "fasten", label: "Установить крепёж стека" }, pending: true, blockReason: getStackFastenerBlockReason(state, true, context), checks };
+}
+
+function getMotorOperation(state: FreeAssemblyState, id: MotorPartId): PartOperation {
+  const part = state.parts[id];
+  if (!part.installed) {
+    const aligned = part.orientation === 0;
+    return {
+      status: aligned ? "На столе · провода направлены к центру рамы" : "На столе · провода направлены наружу",
+      action: { kind: "rotate", label: "Развернуть мотор на 180°" },
+      pending: !aligned,
+      blockReason: getDronePartBlockReason(state, id),
+    };
+  }
+  const screws = part.screwLength ? MOTOR_SCREW_LABELS[part.screwLength] : null;
+  if (part.fastenersInstalled) {
+    const touched = isMotorWindingTouched(state, id);
+    return {
+      status: touched ? `Закреплён · винты ${screws} касаются обмотки` : `Закреплён · 4 винта ${screws} на фиксаторе резьбы`,
+      action: { kind: "unfasten", label: "Снять крепёж мотора" },
+      pending: touched,
+      blockReason: getMotorFastenerBlockReason(state, id, false) ?? (touched ? describeLongMotorScrews(state, id) : null),
+    };
+  }
+  const choice: PartOperationChoice = {
+    label: "Винты крепления · луч 5 мм, резьба мотора 3 мм",
+    options: MOTOR_SCREW_LENGTHS.map((length) => ({ id: length, label: MOTOR_SCREW_LABELS[length] })),
+    selected: part.screwLength ?? null,
+  };
+  if (!screws) return { status: "Установлен · выберите длину винтов", action: null, pending: true, blockReason: null, choice };
+  return part.threadlockerApplied
+    ? { status: `Установлен · фиксатор нанесён на винты ${screws}`, action: { kind: "fasten", label: "Установить крепёж мотора" }, pending: true, blockReason: null, choice }
+    : { status: `Установлен · выбраны винты ${screws}`, action: { kind: "threadlock", label: "Нанести фиксатор резьбы" }, pending: true, blockReason: null, choice };
+}
+
+/** What the context card offers for a part: its state, one main action and why the next step is blocked. */
+export function getPartOperation(state: FreeAssemblyState, id: DronePartId, context: PartOperationContext = DEFAULT_OPERATION_CONTEXT): PartOperation {
+  const part = state.parts[id];
+  if (isFrameArmId(id)) {
+    if (!part.installed) {
+      const aligned = part.orientation === 0;
+      return {
+        status: aligned ? "На столе · площадка мотора смотрит наружу" : "На столе · площадка мотора смотрит к центру рамы",
+        action: { kind: "rotate", label: "Развернуть луч на 180°" },
+        pending: !aligned,
+        blockReason: getDronePartBlockReason(state, id),
+      };
+    }
+    return part.fastenersInstalled
+      ? { status: "Установлен · крепёж затянут", action: { kind: "unfasten", label: "Снять крепёж луча" }, pending: false, blockReason: getArmFastenerBlockReason(state, id, false) }
+      : { status: "Установлен · крепёж не установлен", action: { kind: "fasten", label: "Установить крепёж луча" }, pending: true, blockReason: null };
+  }
+  if (isMotorPartId(id)) return getMotorOperation(state, id);
+  if (id === "stack.fc") return getFlightControllerOperation(state, context);
+  if (isPropellerPartId(id)) {
+    const spin = SPIN_LABELS[PROPELLER_SPIN[id]];
+    if (!part.installed) return { status: `На столе · ${spin}`, action: null, pending: false, blockReason: getDronePartBlockReason(state, id) };
+    const where = part.mountId ? DRONE_PART_LABELS[part.mountId] : "";
+    return part.fastenersInstalled
+      ? { status: `${where} · ${spin} · гайка затянута`, action: { kind: "unfasten", label: "Открутить гайку" }, pending: false, blockReason: null }
+      : { status: `${where} · ${spin} · гайка не затянута`, action: { kind: "fasten", label: "Затянуть гайку" }, pending: true, blockReason: null };
+  }
+  if (id === "battery" && part.installed) {
+    const checks: PartOperationCheck[] = [
+      { label: "Ремень затянут, аккумулятор не сдвигается", passed: Boolean(part.fastenersInstalled) },
+      { label: "Балансировочный разъём заправлен под ремень", passed: Boolean(part.balanceLeadTucked) },
+    ];
+    if (!part.fastenersInstalled) return { status: "Установлен · ремень не затянут", action: { kind: "fasten", label: "Затянуть ремень" }, pending: true, blockReason: getBatteryStrapBlockReason(state, true), checks };
+    if (!part.balanceLeadTucked) return { status: "Закреплён · балансировочный разъём свисает", action: { kind: "tuck", label: "Заправить балансировочный разъём" }, pending: true, blockReason: null, checks };
+    return { status: "Закреплён · готов к подключению", action: { kind: "unfasten", label: "Расстегнуть ремень" }, pending: false, blockReason: getBatteryStrapBlockReason(state, false), checks };
+  }
+  if (id === "vtx" && part.installed) {
+    return part.antennaInstalled
+      ? { status: "Установлен · антенна прикручена", action: { kind: "detach", label: "Снять антенну" }, pending: false, blockReason: getAntennaBlockReason(state, false) }
+      : { status: "Установлен · антенна не прикручена", action: { kind: "attach", label: "Прикрутить антенну" }, pending: true, blockReason: null };
+  }
+  if (id === "frame.top" && part.installed) {
+    return part.fastenersInstalled
+      ? { status: "Установлена · рама закрыта", action: { kind: "unfasten", label: "Снять крепёж верхней пластины" }, pending: false, blockReason: getTopPlateFastenerBlockReason(state, false) }
+      : { status: "Установлена · крепёж не установлен", action: { kind: "fasten", label: "Установить крепёж верхней пластины" }, pending: true, blockReason: null };
+  }
+  if (!part.installed) return { status: "На столе · перетащите на подсвеченное место", action: null, pending: false, blockReason: getDronePartBlockReason(state, id) };
+  return { status: part.locked ? "Установлено · замок включён" : "Установлено · замок снят, деталь можно снять", action: null, pending: false, blockReason: null };
+}
+
+export function applyPartOperation(state: FreeAssemblyState, id: DronePartId, kind: PartOperationKind, context: PartOperationContext = DEFAULT_OPERATION_CONTEXT): FreeAssemblyState {
+  if (kind === "rotate") return rotateDronePart(state, id);
+  if (kind === "tuck") return id === "battery" ? tuckBalanceLead(state) : state;
+  if (kind === "attach" || kind === "detach") return id === "vtx" ? setAntennaInstalled(state, kind === "attach") : state;
+  if (id === "battery") return kind === "threadlock" ? state : setBatteryStrapped(state, kind === "fasten");
+  if (isPropellerPartId(id)) return kind === "threadlock" ? state : setPropellerNut(state, id, kind === "fasten");
+  if (id === "stack.fc") return kind === "threadlock" ? state : setStackFasteners(state, kind === "fasten", context);
+  if (id === "frame.top") return kind === "threadlock" ? state : setTopPlateFasteners(state, kind === "fasten");
+  if (isFrameArmId(id)) return kind === "threadlock" ? state : setArmFasteners(state, id, kind === "fasten");
+  if (!isMotorPartId(id)) return state;
+  return kind === "threadlock" ? applyMotorThreadlocker(state, id) : setMotorFasteners(state, id, kind === "fasten");
+}
+
+/** Applies an option picked in the part card; today only the motor screw set. */
+export function choosePartOption(state: FreeAssemblyState, id: DronePartId, optionId: string): FreeAssemblyState {
+  return isMotorPartId(id) ? setMotorScrewLength(state, id, optionId as MotorScrewLength) : state;
+}
+
+export function toggleDronePart(state: FreeAssemblyState, id: DronePartId): FreeAssemblyState {
+  return setDronePartInstalled(state, id, !state.parts[id].installed);
+}
+
+export function solderDroneWire(state: FreeAssemblyState, wireId: string): FreeAssemblyState {
+  if (!DRONE_WIRE_IDS.includes(wireId as (typeof DRONE_WIRE_IDS)[number]) || state.solderedWires[wireId] || !isDroneWireOwnerInstalled(state, wireId) || !isStackSecured(state)) return state;
+  return {
+    ...state,
+    solderedWires: { ...state.solderedWires, [wireId]: true },
+    flightChecks: createFlightChecks(),
+    polarityChecked: false,
+    continuityChecked: false,
+    powerTested: false,
+    poweredOn: false,
+  };
+}
+
+const withElectricalReset = (state: FreeAssemblyState): FreeAssemblyState => ({
+  ...state,
+  flightChecks: createFlightChecks(),
+  polarityChecked: false,
+  continuityChecked: false,
+  powerTested: false,
+  poweredOn: false,
+});
+
+/** Why a harness cannot be laid yet: it is routed as a whole, after soldering and insulation. */
+export function getHarnessBlockReason(state: FreeAssemblyState, id: HarnessId): string | null {
+  if (state.poweredOn) return "При подключённом аккумуляторе укладка запрещена.";
+  const missing = getHarnessWireIds(id).filter((wireId) => !state.solderedWires[wireId]).length;
+  if (missing > 0) return `Сначала припаяйте все провода жгута — осталось: ${missing}.`;
+  if (id === "power" && !state.xt60.insulated) return "Сначала закройте контакты разъёма XT60 термоусадкой.";
+  if (id === "power" && !state.capacitorInsulated) return "Сначала изолируйте выводы конденсатора.";
+  return null;
+}
+
+/** Drops the route and tie of every harness that can no longer be laid, e.g. after a wire was desoldered. */
+function withLooseHarnessesReset(state: FreeAssemblyState): FreeAssemblyState {
+  const stale = HARNESS_IDS.filter((id) => (state.harnesses[id].routeId !== null || state.harnesses[id].tied) && getHarnessBlockReason({ ...state, poweredOn: false }, id));
+  if (stale.length === 0) return state;
+  const harnesses = { ...state.harnesses };
+  for (const id of stale) harnesses[id] = { routeId: null, tied: false };
+  return { ...state, harnesses };
+}
+
+/** Lays a harness along one of its routes, or lifts it off with null. A tied harness has to be untied first. */
+export function setHarnessRoute(state: FreeAssemblyState, id: HarnessId, routeId: string | null): FreeAssemblyState {
+  const harness = state.harnesses[id];
+  if (harness.tied || harness.routeId === routeId || getHarnessBlockReason(state, id)) return state;
+  if (routeId !== null && !HARNESS_ROUTES[id].some((route) => route.id === routeId)) return state;
+  return { ...state, harnesses: { ...state.harnesses, [id]: { routeId, tied: false } } };
+}
+
+export function getHarnessTieBlockReason(state: FreeAssemblyState, id: HarnessId, tied: boolean): string | null {
+  if (state.poweredOn) return tied ? "При подключённом аккумуляторе укладка запрещена." : "Сначала отключите аккумулятор.";
+  if (!tied) return null;
+  const blockReason = getHarnessBlockReason(state, id);
+  if (blockReason) return blockReason;
+  const route = getHarnessRoute(state, id);
+  if (!route) return "Сначала уложите жгут по одному из маршрутов.";
+  return route.defect ? `Стяжка закрепит ошибку. ${route.defect}` : null;
+}
+
+/** Fixes a correctly laid harness with a tie, or cuts the tie to lay it again. */
+export function setHarnessTied(state: FreeAssemblyState, id: HarnessId, tied: boolean): FreeAssemblyState {
+  const harness = state.harnesses[id];
+  if (harness.tied === tied || getHarnessTieBlockReason(state, id, tied)) return state;
+  return withElectricalReset({ ...state, harnesses: { ...state.harnesses, [id]: { ...harness, tied } } });
+}
+
+export function getTopPlateFastenerBlockReason(state: FreeAssemblyState, fastened: boolean): string | null {
+  if (!state.parts["frame.top"].installed) return "Сначала установите верхнюю пластину.";
+  if (fastened) return null;
+  if (state.poweredOn) return "Перед демонтажем отключите аккумулятор.";
+  return state.parts.battery.installed ? "Сначала снимите аккумулятор: он закрывает крепёж пластины." : null;
+}
+
+export function setTopPlateFasteners(state: FreeAssemblyState, fastened: boolean): FreeAssemblyState {
+  const part = state.parts["frame.top"];
+  if (Boolean(part.fastenersInstalled) === fastened || getTopPlateFastenerBlockReason(state, fastened)) return state;
+  return withElectricalReset({ ...state, parts: { ...state.parts, "frame.top": { ...part, fastenersInstalled: fastened } } });
+}
+
+/** Tightens or removes a propeller nut. Only the pre-flight confirmations are invalidated: the bench power test stays valid. */
+export function setPropellerNut(state: FreeAssemblyState, id: PropellerPartId, tightened: boolean): FreeAssemblyState {
+  const part = state.parts[id];
+  if (!part.installed || Boolean(part.fastenersInstalled) === tightened) return state;
+  return { ...state, parts: { ...state.parts, [id]: { ...part, fastenersInstalled: tightened } }, flightChecks: createFlightChecks() };
+}
+
+export function getBatteryStrapBlockReason(state: FreeAssemblyState, strapped: boolean): string | null {
+  if (!state.parts.battery.installed) return "Сначала установите аккумулятор на верхнюю пластину.";
+  if (state.poweredOn) return "Сначала отключите аккумулятор.";
+  return !strapped && anyPropellerInstalled(state) ? "Сначала снимите пропеллеры." : null;
+}
+
+/** Tightens or opens the battery strap; an open strap also frees the balance lead. */
+export function setBatteryStrapped(state: FreeAssemblyState, strapped: boolean): FreeAssemblyState {
+  const part = state.parts.battery;
+  if (Boolean(part.fastenersInstalled) === strapped || getBatteryStrapBlockReason(state, strapped)) return state;
+  return withElectricalReset({ ...state, parts: { ...state.parts, battery: { ...part, fastenersInstalled: strapped, balanceLeadTucked: false } } });
+}
+
+export function tuckBalanceLead(state: FreeAssemblyState): FreeAssemblyState {
+  const part = state.parts.battery;
+  if (!part.installed || !part.fastenersInstalled || part.balanceLeadTucked || state.poweredOn) return state;
+  return withElectricalReset({ ...state, parts: { ...state.parts, battery: { ...part, balanceLeadTucked: true } } });
+}
+
+export function getAntennaBlockReason(state: FreeAssemblyState, installed: boolean): string | null {
+  if (!state.parts.vtx.installed) return "Сначала установите видеопередатчик.";
+  return !installed && state.poweredOn ? "Нельзя снимать антенну под питанием: передатчик без нагрузки выйдет из строя." : null;
+}
+
+export function setAntennaInstalled(state: FreeAssemblyState, installed: boolean): FreeAssemblyState {
+  const part = state.parts.vtx;
+  if (Boolean(part.antennaInstalled) === installed || getAntennaBlockReason(state, installed)) return state;
+  return withElectricalReset({ ...state, parts: { ...state.parts, vtx: { ...part, antennaInstalled: installed } } });
+}
+
+/** What still makes connecting the battery unsafe once the drone is assembled; null when it may be plugged in. */
+export function getPowerSafetyBlockReason(state: FreeAssemblyState): string | null {
+  if (!state.parts.vtx.antennaInstalled) return "Прикрутите антенну видеопередатчика: без неё передатчик сгорит при включении.";
+  if (!state.parts.battery.installed) return null;
+  if (!state.parts.battery.fastenersInstalled) return "Затяните ремень аккумулятора: незакреплённый аккумулятор нельзя подключать.";
+  if (!state.parts.battery.balanceLeadTucked) return "Заправьте балансировочный разъём под ремень: свисающий провод попадёт в пропеллеры.";
+  return null;
+}
+
+export function isFrameClosed(state: FreeAssemblyState): boolean {
+  return state.parts["frame.top"].installed && Boolean(state.parts["frame.top"].fastenersInstalled);
+}
+
+export type PowerLeadOperation = "heatshrink" | "solder" | "insulate" | "desolder";
+
+export function getPowerLeadBlockReason(state: FreeAssemblyState, operation: PowerLeadOperation): string | null {
+  if (!state.parts["stack.esc"].installed) return "Сначала установите плату ESC: силовой жгут идёт к её площадкам.";
+  if (state.poweredOn) return "Сначала отключите аккумулятор.";
+  const joints = POLARITIES.map((polarity) => state.xt60.connector[polarity]);
+  const anySoldered = joints.some(Boolean);
+  if (operation === "heatshrink") {
+    return anySoldered ? "Провода уже припаяны к разъёму: термоусадку на них не надеть. Отпаяйте провода от XT60." : null;
+  }
+  if (operation === "solder") return state.xt60.insulated ? "Контакты уже закрыты термоусадкой." : null;
+  if (operation === "desolder") return anySoldered ? null : "Провода ещё не припаяны к разъёму.";
+  if (!joints.every(Boolean)) return "Сначала припаяйте оба провода к разъёму XT60.";
+  if (!state.xt60.heatshrinkFitted) {
+    return "Термоусадка не надета: закрыть контакты нечем. Отпаяйте провода от разъёма, наденьте термоусадку и припаяйте заново.";
+  }
+  return null;
+}
+
+export function fitXt60Heatshrink(state: FreeAssemblyState): FreeAssemblyState {
+  if (state.xt60.heatshrinkFitted || getPowerLeadBlockReason(state, "heatshrink")) return state;
+  return { ...state, xt60: { ...state.xt60, heatshrinkFitted: true } };
+}
+
+/** Solders one battery wire into an XT60 contact; a swapped contact is refused. */
+export function solderXt60Lead(state: FreeAssemblyState, lead: Polarity, contact: Polarity): FreeAssemblyState {
+  if (lead !== contact || state.xt60.connector[lead] || getPowerLeadBlockReason(state, "solder")) return state;
+  return withElectricalReset({ ...state, xt60: { ...state.xt60, connector: { ...state.xt60.connector, [lead]: true } } });
+}
+
+export function insulateXt60(state: FreeAssemblyState): FreeAssemblyState {
+  if (state.xt60.insulated || getPowerLeadBlockReason(state, "insulate")) return state;
+  return withElectricalReset({ ...state, xt60: { ...state.xt60, insulated: true } });
+}
+
+/** Frees both wires from the connector; shrunk heat-shrink is cut off and has to be fitted again. */
+export function desolderXt60(state: FreeAssemblyState): FreeAssemblyState {
+  if (getPowerLeadBlockReason(state, "desolder")) return state;
+  return withLooseHarnessesReset(withElectricalReset({
+    ...state,
+    xt60: { heatshrinkFitted: state.xt60.heatshrinkFitted && !state.xt60.insulated, connector: { positive: false, negative: false }, insulated: false },
+  }));
+}
+
+export function getCapacitorInsulationBlockReason(state: FreeAssemblyState): string | null {
+  if (state.poweredOn) return "Сначала отключите аккумулятор.";
+  return CAPACITOR_WIRE_IDS.every((wireId) => state.solderedWires[wireId]) ? null : "Сначала припаяйте оба вывода конденсатора.";
+}
+
+export function insulateCapacitor(state: FreeAssemblyState): FreeAssemblyState {
+  if (state.capacitorInsulated || getCapacitorInsulationBlockReason(state)) return state;
+  return withElectricalReset({ ...state, capacitorInsulated: true });
+}
+
+export function isDroneWiringComplete(state: FreeAssemblyState): boolean {
+  return getMissingDroneWires(state).length === 0;
+}
+
+export function completeDroneCheck(state: FreeAssemblyState, check: DroneSafetyCheck): FreeAssemblyState {
+  if (getMissingPowerTestParts(state).length > 0 || !isDroneWiringComplete(state) || !isDroneRoutingComplete(state) || !isStackSecured(state) || !areMotorsSecured(state) || !isFrameClosed(state) || getPowerSafetyBlockReason(state) !== null || state.poweredOn || anyPropellerInstalled(state)) return state;
+  return {
+    ...state,
+    polarityChecked: check === "polarity" ? true : state.polarityChecked,
+    continuityChecked: check === "continuity" ? true : state.continuityChecked,
+  };
+}
+
+export function canPowerDrone(state: FreeAssemblyState): boolean {
+  return getMissingPowerTestParts(state).length === 0 && isDroneWiringComplete(state) && isDroneRoutingComplete(state) && isStackSecured(state) && areMotorsSecured(state) && isFrameClosed(state) && getPowerSafetyBlockReason(state) === null && state.polarityChecked && state.continuityChecked && !anyPropellerInstalled(state);
+}
+
+export function toggleDronePower(state: FreeAssemblyState): FreeAssemblyState {
+  if (state.poweredOn) return { ...state, poweredOn: false };
+  return canPowerDrone(state) ? { ...state, powerTested: true, poweredOn: true } : state;
+}
+
+function canUseFlightChecklist(state: FreeAssemblyState): boolean {
+  return getMissingDroneParts(state).length === 0 && isDroneWiringComplete(state) && isDroneRoutingComplete(state) && isStackSecured(state) && areMotorsSecured(state) && isFrameClosed(state) && getPowerSafetyBlockReason(state) === null && arePropellersSecured(state) && state.powerTested && !state.poweredOn;
+}
+
+export function toggleDroneFlightCheck(state: FreeAssemblyState, check: FlightCheckId): FreeAssemblyState {
+  if (!FLIGHT_CHECK_IDS.includes(check) || !canUseFlightChecklist(state)) return state;
+  return { ...state, flightChecks: { ...state.flightChecks, [check]: !state.flightChecks[check] } };
+}
+
+export function isDroneFlightReady(state: FreeAssemblyState): boolean {
+  return canUseFlightChecklist(state) && FLIGHT_CHECK_IDS.every((id) => state.flightChecks[id]);
+}

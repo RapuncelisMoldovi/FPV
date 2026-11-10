@@ -1,0 +1,719 @@
+import { describe, expect, it } from "vitest";
+import {
+  applyMotorThreadlocker,
+  areMotorsSecured,
+  canPowerDrone,
+  completeDroneCheck,
+  createFreeAssemblyState,
+  desolderXt60,
+  DRONE_PART_IDS,
+  DRONE_PART_LAYOUT,
+  DRONE_WIRE_IDS,
+  fitXt60Heatshrink,
+  FLIGHT_CHECK_IDS,
+  FRAME_ARM_IDS,
+  getArmFastenerBlockReason,
+  getDronePartBlockReason,
+  getMotorMountBlockReason,
+  getPartOperation,
+  getPowerLeadBlockReason,
+  getHarnessBlockReason,
+  getHarnessTieBlockReason,
+  getHarnessWireIds,
+  getTopPlateFastenerBlockReason,
+  getWireBoard,
+  HARNESS_IDS,
+  HARNESS_ROUTES,
+  HARNESS_SNAP_RADIUS,
+  getHarnessHandleHome,
+  insulateCapacitor,
+  insulateXt60,
+  getWrongMountDropReason,
+  getDronePartRemovalBlockReason,
+  getMissingDroneParts,
+  isDroneFlightReady,
+  isFrameArmId,
+  arePropellersSecured,
+  isMotorPartId,
+  isPropellerPartId,
+  PROPELLER_PART_IDS,
+  resolvePropellerDrop,
+  setPropellerNut,
+  getInstalledTarget,
+  getMotorFastenerBlockReason,
+  isMotorWindingTouched,
+  MOTOR_PART_IDS,
+  POLARITIES,
+  isStackInstalled,
+  isStackSecured,
+  resolveDronePartDrop,
+  isFrameClosed,
+  isWireRouted,
+  resolveHarnessDrop,
+  rotateDronePart,
+  setAntennaInstalled,
+  setArmFasteners,
+  setBatteryStrapped,
+  tuckBalanceLead,
+  getPowerSafetyBlockReason,
+  setDronePartInstalled,
+  setDronePartLocked,
+  setHarnessRoute,
+  setHarnessTied,
+  setTopPlateFasteners,
+  type HarnessId,
+  setMotorFasteners,
+  setMotorScrewLength,
+  setStackFasteners,
+  solderDroneWire,
+  solderXt60Lead,
+  toggleDroneFlightCheck,
+  toggleDronePart,
+  toggleDronePower,
+} from "./free-assembly.js";
+
+const goodRoute = (id: HarnessId) => HARNESS_ROUTES[id].find((route) => route.defect === null)!.id;
+
+function tieHarness(state: ReturnType<typeof createFreeAssemblyState>, id: HarnessId) {
+  return setHarnessTied(setHarnessRoute(state, id, goodRoute(id)), id, true);
+}
+
+function withAllWires(state: ReturnType<typeof createFreeAssemblyState>) {
+  let next = DRONE_WIRE_IDS.reduce((acc, id) => solderDroneWire(acc, id), state);
+  if (!next.xt60.insulated) {
+    next = fitXt60Heatshrink(next);
+    for (const lead of POLARITIES) next = solderXt60Lead(next, lead, lead);
+    next = insulateXt60(next);
+  }
+  next = insulateCapacitor(next);
+  return HARNESS_IDS.reduce(tieHarness, next);
+}
+
+type AssemblyState = ReturnType<typeof createFreeAssemblyState>;
+type PartId = Parameters<typeof setDronePartInstalled>[1];
+
+/** Installs a part the way a user would: arms are turned the right way round and fastened. */
+function installPart(state: AssemblyState, id: PartId) {
+  if (id === "vtx") return setAntennaInstalled(setDronePartInstalled(state, id, true), true);
+  if (!isFrameArmId(id) && !isMotorPartId(id) && id !== "stack.fc") return setDronePartInstalled(state, id, true);
+  const aligned = state.parts[id].orientation === 0 ? state : rotateDronePart(state, id);
+  const installed = setDronePartInstalled(aligned, id, true);
+  if (id === "stack.fc") return installed;
+  if (isFrameArmId(id)) return setArmFasteners(installed, id, true);
+  return setMotorFasteners(applyMotorThreadlocker(setMotorScrewLength(installed, id, "m3x8"), id), id, true);
+}
+
+function removePart(state: ReturnType<typeof createFreeAssemblyState>, id: Parameters<typeof setDronePartInstalled>[1]) {
+  return setDronePartInstalled(setDronePartLocked(state, id, false), id, false);
+}
+
+function withPropellers(state: ReturnType<typeof createFreeAssemblyState>) {
+  return PROPELLER_PART_IDS.reduce((next, id) => setPropellerNut(setDronePartInstalled(next, id, true), id, true), state);
+}
+
+function withAllParts(state = createFreeAssemblyState()) {
+  const internal = DRONE_PART_IDS.filter((id) => id !== "frame.top" && id !== "battery" && !isPropellerPartId(id)).reduce(installPart, state);
+  const secured = setStackFasteners(internal, true);
+  const closed = setTopPlateFasteners(setDronePartInstalled(withAllWires(secured), "frame.top", true), true);
+  return tuckBalanceLead(setBatteryStrapped(setDronePartInstalled(closed, "battery", true), true));
+}
+
+describe("free drone assembly", () => {
+  it("enforces only physical prerequisites while allowing independent subassemblies", () => {
+    let state = createFreeAssemblyState();
+    state = toggleDronePart(state, "vtx");
+    state = toggleDronePart(state, "motor.0");
+    expect(state.parts.vtx.installed).toBe(false);
+    expect(state.parts["motor.0"].installed).toBe(false);
+    state = toggleDronePart(state, "frame.bottom");
+    state = toggleDronePart(state, "vtx");
+    state = toggleDronePart(state, "frame.arm.0");
+    state = setArmFasteners(state, "frame.arm.0", true);
+    state = toggleDronePart(rotateDronePart(state, "motor.0"), "motor.0");
+    expect(state.parts.vtx.installed).toBe(true);
+    expect(state.parts["frame.bottom"].installed).toBe(true);
+    expect(state.parts["motor.0"].installed).toBe(true);
+  });
+
+  it("snaps every part only inside its own target radius", () => {
+    for (const id of DRONE_PART_IDS) {
+      const { target, snapRadius, table } = DRONE_PART_LAYOUT[id];
+      expect(resolveDronePartDrop(id, { x: target[0], z: target[2] })).toBe(true);
+      expect(resolveDronePartDrop(id, { x: target[0] + snapRadius * 0.75, z: target[2] })).toBe(true);
+      expect(resolveDronePartDrop(id, { x: target[0] + snapRadius * 1.5, z: target[2] })).toBe(false);
+      expect(resolveDronePartDrop(id, { x: table[0], z: table[2] })).toBe(false);
+    }
+  });
+
+  it("uses explicit drag results without resetting checks on a no-op drop", () => {
+    let state = withAllWires(withAllParts());
+    state = completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity");
+    const unchanged = setDronePartInstalled(state, "camera", true);
+    expect(unchanged).toBe(state);
+    const removed = removePart(state, "camera");
+    expect(removed.parts.camera.installed).toBe(false);
+    expect(removed.solderedWires["camera:2"]).toBe(false);
+    expect(removed.polarityChecked).toBe(false);
+    expect(removed.continuityChecked).toBe(false);
+  });
+
+  it("does not power on with missing parts", () => {
+    let state = withAllParts();
+    state = removePart(state, "receiver");
+    state = completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity");
+    expect(getMissingDroneParts(state)).toEqual(["receiver", ...PROPELLER_PART_IDS]);
+    expect(toggleDronePower(state).poweredOn).toBe(false);
+  });
+
+  it("requires both electrical checks after all manual wire connections", () => {
+    let state = withAllParts();
+    state = completeDroneCheck(state, "polarity");
+    expect(canPowerDrone(state)).toBe(false);
+    state = completeDroneCheck(state, "continuity");
+    expect(canPowerDrone(state)).toBe(true);
+    expect(toggleDronePower(state).poweredOn).toBe(true);
+  });
+
+  it("does not run electrical checks while any wire is disconnected", () => {
+    let state = withAllParts();
+    state = {
+      ...state,
+      solderedWires: { ...state.solderedWires, "camera:2": false },
+    };
+    state = completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity");
+    expect(state.polarityChecked).toBe(false);
+    expect(state.continuityChecked).toBe(false);
+    expect(canPowerDrone(state)).toBe(false);
+  });
+
+  it("clears only removed part wiring and clears everything with the unmounted stack", () => {
+    let state = withAllParts();
+    state = removePart(state, "camera");
+    expect(state.solderedWires["camera:0"]).toBe(false);
+    expect(state.solderedWires["camera:2"]).toBe(false);
+    expect(isWireRouted(state, "camera:2")).toBe(false);
+    expect(state.harnesses.camera).toEqual({ routeId: null, tied: false });
+    expect(state.solderedWires["vtx:0"]).toBe(true);
+    state = setDronePartInstalled(state, "camera", true);
+    state = withAllWires(state);
+    state = setStackFasteners(state, false);
+    state = removePart(state, "stack.fc");
+    expect(DRONE_WIRE_IDS.filter((id) => getWireBoard(id) === "stack.fc").every((id) => !state.solderedWires[id])).toBe(true);
+    expect(DRONE_WIRE_IDS.filter((id) => getWireBoard(id) === "stack.esc").every((id) => state.solderedWires[id])).toBe(true);
+    expect(state.capacitorInsulated).toBe(true);
+    state = removePart(state, "stack.esc");
+    expect(state.capacitorInsulated).toBe(false);
+    expect(DRONE_WIRE_IDS.every((id) => !state.solderedWires[id])).toBe(true);
+    expect(DRONE_WIRE_IDS.every((id) => !isWireRouted(state, id))).toBe(true);
+  });
+
+  it("requires only a secured stack before soldering and routing", () => {
+    let state = createFreeAssemblyState();
+    state = setDronePartInstalled(state, "frame.bottom", true);
+    state = setDronePartInstalled(state, "frame.standoffs", true);
+    state = setDronePartInstalled(state, "frame.sides", true);
+    state = (["stack.hardware", "stack.esc", "stack.fc"] as const).reduce(installPart, state);
+    state = setDronePartInstalled(state, "camera", true);
+    expect(solderDroneWire(state, "camera:2")).toBe(state);
+    expect(setHarnessRoute(state, "camera", "short")).toBe(state);
+    state = setStackFasteners(state, true);
+    state = solderDroneWire(state, "camera:2");
+    expect(state.solderedWires["camera:2"]).toBe(true);
+    expect(getHarnessBlockReason(state, "camera")).toContain("осталось: 2");
+  });
+
+  it("keeps the frame open and battery off until every soldered wire is routed", () => {
+    const internal = DRONE_PART_IDS.filter((id) => id !== "frame.top" && id !== "battery" && !isPropellerPartId(id)).reduce(installPart, createFreeAssemblyState());
+    let state = setStackFasteners(internal, true);
+    state = withAllWires(state);
+    state = setHarnessTied(state, "camera", false);
+    expect(setDronePartInstalled(state, "frame.top", true).parts["frame.top"].installed).toBe(false);
+    expect(setDronePartInstalled(state, "battery", true).parts.battery.installed).toBe(false);
+    state = setHarnessTied(state, "camera", true);
+    state = setDronePartInstalled(state, "frame.top", true);
+    expect(setDronePartInstalled(state, "battery", true).parts.battery.installed).toBe(false);
+    state = setTopPlateFasteners(state, true);
+    expect(state.parts["frame.top"].installed).toBe(true);
+    expect(setDronePartInstalled(state, "battery", true).parts.battery.installed).toBe(true);
+  });
+
+  it("allows propellers only after a power test with the battery disconnected", () => {
+    let state = withAllParts();
+    expect(setDronePartInstalled(state, "propeller.0", true).parts["propeller.0"].installed).toBe(false);
+    state = completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity");
+    state = toggleDronePower(state);
+    expect(state.powerTested).toBe(true);
+    expect(setDronePartInstalled(state, "propeller.0", true).parts["propeller.0"].installed).toBe(false);
+    state = toggleDronePower(state);
+    state = setDronePartInstalled(state, "propeller.0", true);
+    expect(state.parts["propeller.0"].installed).toBe(true);
+    expect(state.powerTested).toBe(true);
+    expect(canPowerDrone(state)).toBe(false);
+    expect(toggleDronePower(state).poweredOn).toBe(false);
+  });
+
+  it("requires and resets every flight check after propeller installation", () => {
+    let state = withAllParts();
+    expect(toggleDroneFlightCheck(state, "propellers")).toBe(state);
+    state = completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity");
+    state = toggleDronePower(toggleDronePower(state));
+    state = withPropellers(state);
+    expect(isDroneFlightReady(state)).toBe(false);
+
+    for (const id of FLIGHT_CHECK_IDS) state = toggleDroneFlightCheck(state, id);
+    expect(FLIGHT_CHECK_IDS.every((id) => state.flightChecks[id])).toBe(true);
+    expect(isDroneFlightReady(state)).toBe(true);
+
+    state = toggleDroneFlightCheck(state, "area");
+    expect(isDroneFlightReady(state)).toBe(false);
+    state = toggleDroneFlightCheck(state, "area");
+    expect(isDroneFlightReady(state)).toBe(true);
+    state = removePart(setPropellerNut(state, "propeller.2", false), "propeller.2");
+    expect(FLIGHT_CHECK_IDS.every((id) => !state.flightChecks[id])).toBe(true);
+    expect(isDroneFlightReady(state)).toBe(false);
+  });
+
+  it("enforces mounting order and prevents removal of a secured stack", () => {
+    let state = withAllParts();
+    expect(isStackSecured(state)).toBe(true);
+    expect(removePart(state, "stack.fc").parts["stack.fc"].installed).toBe(true);
+    expect(removePart(state, "stack.hardware").parts["stack.hardware"].installed).toBe(true);
+    state = setStackFasteners(state, false);
+    expect(isStackSecured(state)).toBe(false);
+    expect(state.solderedWires["camera:2"]).toBe(true);
+    state = removePart(state, "stack.hardware");
+    expect(isStackInstalled(state)).toBe(false);
+    expect(state.parts["stack.esc"].installed).toBe(false);
+    expect(DRONE_WIRE_IDS.every((id) => !state.solderedWires[id])).toBe(true);
+  });
+
+  it("blocks dismantling while powered and invalidates checks after a later assembly change", () => {
+    let state = withAllParts();
+    state = completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity");
+    state = toggleDronePower(state);
+    expect(removePart(state, "camera").parts.camera.installed).toBe(true);
+    state = toggleDronePower(state);
+    state = removePart(state, "camera");
+    expect(state.poweredOn).toBe(false);
+    expect(state.powerTested).toBe(false);
+    expect(state.polarityChecked).toBe(false);
+    expect(state.continuityChecked).toBe(false);
+  });
+
+  it("locks a part on installation and refuses removal until it is unlocked", () => {
+    let state = setDronePartInstalled(createFreeAssemblyState(), "frame.bottom", true);
+    expect(state.parts["frame.bottom"]).toEqual({ installed: true, locked: true });
+    expect(setDronePartInstalled(state, "frame.bottom", false)).toBe(state);
+    expect(getDronePartRemovalBlockReason(state, "frame.bottom")).toContain("разблокируйте");
+    expect(setDronePartLocked(state, "motor.0", true)).toBe(state);
+    state = setDronePartInstalled(state, "frame.arm.0", true);
+    state = removePart(state, "frame.bottom");
+    expect(state.parts["frame.bottom"]).toEqual({ installed: false, locked: false });
+    expect(state.parts["frame.arm.0"]).toMatchObject({ installed: false, locked: false });
+  });
+
+  it("starts with two arms turned the wrong way and accepts them only after rotation", () => {
+    let state = setDronePartInstalled(createFreeAssemblyState(), "frame.bottom", true);
+    expect(FRAME_ARM_IDS.map((id) => state.parts[id].orientation)).toEqual([0, 180, 180, 0]);
+    expect(setDronePartInstalled(state, "frame.arm.1", true)).toBe(state);
+    expect(getDronePartBlockReason(state, "frame.arm.1")).toContain("развёрнут");
+    expect(getPartOperation(state, "frame.arm.1")).toMatchObject({ action: { kind: "rotate" }, pending: true });
+    state = rotateDronePart(state, "frame.arm.1");
+    expect(getPartOperation(state, "frame.arm.1")).toMatchObject({ pending: false, blockReason: null });
+    state = setDronePartInstalled(state, "frame.arm.1", true);
+    expect(state.parts["frame.arm.1"].installed).toBe(true);
+    expect(rotateDronePart(state, "frame.arm.1")).toBe(state);
+    expect(rotateDronePart(state, "frame.bottom")).toBe(state);
+  });
+
+  it("checks the bottom plate before the arm orientation", () => {
+    const state = createFreeAssemblyState();
+    expect(getDronePartBlockReason(state, "frame.arm.1")).toContain("Нижняя пластина");
+  });
+
+  it("requires the arm screw set before its motor and keeps it under an installed motor", () => {
+    let state = setDronePartInstalled(createFreeAssemblyState(), "frame.bottom", true);
+    expect(setArmFasteners(state, "frame.arm.0", true)).toBe(state);
+    state = setDronePartInstalled(state, "frame.arm.0", true);
+    expect(getPartOperation(state, "frame.arm.0")).toMatchObject({ action: { kind: "fasten" }, pending: true });
+    expect(setDronePartInstalled(state, "motor.0", true)).toBe(state);
+    expect(getDronePartBlockReason(state, "motor.0")).toContain("закрепите");
+    state = setArmFasteners(state, "frame.arm.0", true);
+    expect(getPartOperation(state, "frame.arm.0")).toMatchObject({ action: { kind: "unfasten" }, pending: false });
+    state = setDronePartInstalled(rotateDronePart(state, "motor.0"), "motor.0", true);
+    expect(state.parts["motor.0"].installed).toBe(true);
+    expect(setArmFasteners(state, "frame.arm.0", false)).toBe(state);
+    expect(getArmFastenerBlockReason(state, "frame.arm.0", false)).toContain("Мотор 1");
+    state = setArmFasteners(removePart(state, "motor.0"), "frame.arm.0", false);
+    expect(state.parts["frame.arm.0"].fastenersInstalled).toBe(false);
+  });
+
+  it("keeps fastened arms on the frame until their screws are removed", () => {
+    let state = installPart(setDronePartInstalled(createFreeAssemblyState(), "frame.bottom", true), "frame.arm.0");
+    expect(removePart(state, "frame.arm.0").parts["frame.arm.0"].installed).toBe(true);
+    expect(removePart(state, "frame.bottom").parts["frame.bottom"].installed).toBe(true);
+    state = setArmFasteners(state, "frame.arm.0", false);
+    state = removePart(state, "frame.bottom");
+    expect(state.parts["frame.bottom"].installed).toBe(false);
+    expect(state.parts["frame.arm.0"]).toEqual({ installed: false, locked: false, orientation: 0, fastenersInstalled: false });
+  });
+
+  it("invalidates electrical checks when an arm screw set changes", () => {
+    let state = withAllParts();
+    state = completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity");
+    state = removePart(setMotorFasteners(state, "motor.3", false), "motor.3");
+    state = setArmFasteners(state, "frame.arm.3", false);
+    expect(state.polarityChecked).toBe(false);
+    expect(state.parts["frame.arm.3"].fastenersInstalled).toBe(false);
+  });
+
+  it("mounts the camera only in the side plates, which need the standoffs", () => {
+    let state = setDronePartInstalled(createFreeAssemblyState(), "frame.bottom", true);
+    expect(getDronePartBlockReason(state, "frame.sides")).toContain("Стойки рамы");
+    expect(getDronePartBlockReason(state, "camera")).toContain("Боковины");
+    state = setDronePartInstalled(state, "frame.standoffs", true);
+    state = setDronePartInstalled(state, "frame.sides", true);
+    state = setDronePartInstalled(state, "camera", true);
+    expect(state.parts.camera.installed).toBe(true);
+    state = removePart(state, "frame.sides");
+    expect(state.parts.camera.installed).toBe(false);
+  });
+
+  it("accepts a motor only with its wires pointing to the frame centre", () => {
+    let state = installPart(setDronePartInstalled(createFreeAssemblyState(), "frame.bottom", true), "frame.arm.0");
+    expect(MOTOR_PART_IDS.map((id) => state.parts[id].orientation)).toEqual([180, 0, 0, 180]);
+    expect(setDronePartInstalled(state, "motor.0", true)).toBe(state);
+    expect(getDronePartBlockReason(state, "motor.0")).toContain("проводами наружу");
+    expect(getPartOperation(state, "motor.0")).toMatchObject({ action: { kind: "rotate" }, pending: true });
+    state = setDronePartInstalled(rotateDronePart(state, "motor.0"), "motor.0", true);
+    expect(state.parts["motor.0"].installed).toBe(true);
+  });
+
+  it("walks a motor mount through screw choice, threadlocker and the screw set", () => {
+    let state = installPart(setDronePartInstalled(createFreeAssemblyState(), "frame.bottom", true), "frame.arm.1");
+    expect(setMotorScrewLength(state, "motor.1", "m3x8")).toBe(state);
+    state = setDronePartInstalled(state, "motor.1", true);
+    expect(getPartOperation(state, "motor.1")).toMatchObject({ action: null, pending: true, choice: { selected: null } });
+    expect(applyMotorThreadlocker(state, "motor.1")).toBe(state);
+    expect(setMotorFasteners(state, "motor.1", true)).toBe(state);
+    state = setMotorScrewLength(state, "motor.1", "m3x8");
+    expect(getPartOperation(state, "motor.1")).toMatchObject({ action: { kind: "threadlock" }, choice: { selected: "m3x8" } });
+    expect(setMotorFasteners(state, "motor.1", true)).toBe(state);
+    state = applyMotorThreadlocker(state, "motor.1");
+    expect(getPartOperation(state, "motor.1")).toMatchObject({ action: { kind: "fasten" }, pending: true });
+    state = setMotorFasteners(state, "motor.1", true);
+    expect(getPartOperation(state, "motor.1")).toMatchObject({ action: { kind: "unfasten" }, pending: false, blockReason: null });
+    expect(getPartOperation(state, "motor.1").choice).toBeUndefined();
+    expect(setMotorScrewLength(state, "motor.1", "m3x10")).toBe(state);
+    expect(removePart(state, "motor.1").parts["motor.1"].installed).toBe(true);
+    state = setMotorFasteners(state, "motor.1", false);
+    expect(state.parts["motor.1"]).toMatchObject({ fastenersInstalled: false, threadlockerApplied: false, screwLength: "m3x8" });
+    expect(removePart(state, "motor.1").parts["motor.1"].installed).toBe(false);
+  });
+
+  it("lets too long screws in but flags the winding and blocks the build until they are replaced", () => {
+    let state = withAllParts();
+    state = removePart(setTopPlateFasteners(removePart(setBatteryStrapped(state, false), "battery"), false), "frame.top");
+    state = setMotorFasteners(state, "motor.2", false);
+    expect(getMotorMountBlockReason(state)).toContain("Мотор 3");
+    expect(getDronePartBlockReason(state, "frame.top")).toContain("Закрепите моторы");
+    state = setMotorFasteners(applyMotorThreadlocker(setMotorScrewLength(state, "motor.2", "m3x10"), "motor.2"), "motor.2", true);
+    expect(isMotorWindingTouched(state, "motor.2")).toBe(true);
+    expect(areMotorsSecured(state)).toBe(false);
+    expect(getPartOperation(state, "motor.2")).toMatchObject({ action: { kind: "unfasten" }, pending: true });
+    expect(getPartOperation(state, "motor.2").blockReason).toContain("обмотку");
+    expect(setDronePartInstalled(state, "frame.top", true)).toBe(state);
+    expect(getDronePartBlockReason(state, "frame.top")).toContain("M3×10");
+    state = setMotorFasteners(state, "motor.2", false);
+    state = setMotorFasteners(applyMotorThreadlocker(setMotorScrewLength(state, "motor.2", "m3x8"), "motor.2"), "motor.2", true);
+    expect(isMotorWindingTouched(state, "motor.2")).toBe(false);
+    expect(setDronePartInstalled(state, "frame.top", true).parts["frame.top"].installed).toBe(true);
+  });
+
+  it("refuses power while a motor mount is open on a closed frame", () => {
+    let state = setMotorFasteners(withAllParts(), "motor.0", false);
+    state = completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity");
+    expect(state.polarityChecked).toBe(false);
+    expect(canPowerDrone(state)).toBe(false);
+  });
+
+  it("reports a motor dropped on another motor's mount", () => {
+    const state = createFreeAssemblyState();
+    const [x, , z] = DRONE_PART_LAYOUT["motor.1"].target;
+    expect(getWrongMountDropReason(state, "motor.0", { x, z })).toContain("Луч 1");
+    expect(getWrongMountDropReason(state, "motor.0", { x, z })).toContain("Мотор 2");
+    expect(getWrongMountDropReason(state, "motor.1", { x, z })).toBeNull();
+    expect(getWrongMountDropReason(state, "motor.0", { x: 0, z: 0 })).toBeNull();
+    expect(getWrongMountDropReason(state, "camera", { x, z })).toBeNull();
+  });
+
+  it("builds the stack bottom-up: dampers, ESC, then the FC with its arrow forward", () => {
+    let state = setDronePartInstalled(createFreeAssemblyState(), "frame.bottom", true);
+    expect(getDronePartBlockReason(state, "stack.esc")).toContain("Демпферы");
+    state = setDronePartInstalled(state, "stack.hardware", true);
+    expect(getDronePartBlockReason(state, "stack.fc")).toContain("Плата ESC");
+    state = setDronePartInstalled(state, "stack.esc", true);
+    expect(setDronePartInstalled(state, "stack.fc", true)).toBe(state);
+    expect(getDronePartBlockReason(state, "stack.fc")).toContain("стрелка");
+    expect(getPartOperation(state, "stack.fc")).toMatchObject({ action: { kind: "rotate" }, pending: true });
+    state = setDronePartInstalled(rotateDronePart(state, "stack.fc"), "stack.fc", true);
+    expect(isStackInstalled(state)).toBe(true);
+    expect(isStackSecured(state)).toBe(false);
+  });
+
+  it("lists the stack mounting checks and fastens only docked boards", () => {
+    let state = (["frame.bottom", "stack.hardware", "stack.esc", "stack.fc"] as const).reduce(installPart, createFreeAssemblyState());
+    const separated = getPartOperation(state, "stack.fc", { stackDocked: false });
+    expect(separated.checks?.map((check) => check.passed)).toEqual([true, false, true, false]);
+    expect(separated.blockReason).toContain("Состыкуйте");
+    expect(setStackFasteners(state, true, { stackDocked: false })).toBe(state);
+    state = setStackFasteners(state, true);
+    expect(getPartOperation(state, "stack.fc")).toMatchObject({ action: { kind: "unfasten" }, pending: false });
+    expect(getPartOperation(state, "stack.fc").checks?.every((check) => check.passed)).toBe(true);
+  });
+
+  function withSecuredStack() {
+    const parts = ["frame.bottom", "stack.hardware", "stack.esc", "stack.fc", "capacitor"] as const;
+    return setStackFasteners(parts.reduce(installPart, createFreeAssemblyState()), true);
+  }
+
+  it("needs heat-shrink on the battery wires before they are soldered into the XT60", () => {
+    let state = withSecuredStack();
+    for (const lead of POLARITIES) state = solderXt60Lead(state, lead, lead);
+    expect(state.xt60.connector).toEqual({ positive: true, negative: true });
+    expect(fitXt60Heatshrink(state)).toBe(state);
+    expect(getPowerLeadBlockReason(state, "heatshrink")).toContain("Отпаяйте");
+    expect(insulateXt60(state)).toBe(state);
+    expect(getPowerLeadBlockReason(state, "insulate")).toContain("Термоусадка не надета");
+
+    state = fitXt60Heatshrink(desolderXt60(state));
+    expect(state.xt60).toEqual({ heatshrinkFitted: true, connector: { positive: false, negative: false }, insulated: false });
+    state = solderXt60Lead(state, "positive", "positive");
+    expect(insulateXt60(state)).toBe(state);
+    state = solderXt60Lead(state, "negative", "negative");
+    state = insulateXt60(state);
+    expect(state.xt60.insulated).toBe(true);
+    expect(desolderXt60(state).xt60.heatshrinkFitted).toBe(false);
+  });
+
+  it("refuses a battery wire on the opposite XT60 contact", () => {
+    const state = fitXt60Heatshrink(withSecuredStack());
+    expect(solderXt60Lead(state, "positive", "negative")).toBe(state);
+    expect(solderXt60Lead(state, "negative", "positive")).toBe(state);
+    expect(solderXt60Lead(state, "positive", "positive").xt60.connector.positive).toBe(true);
+  });
+
+  it("fixes the power lead only after the XT60 contacts are insulated", () => {
+    let state = withSecuredStack();
+    state = getHarnessWireIds("power").reduce(solderDroneWire, state);
+    state = insulateCapacitor(state);
+    expect(setHarnessRoute(state, "power", "short")).toBe(state);
+    expect(getHarnessBlockReason(state, "power")).toContain("термоусадкой");
+    state = fitXt60Heatshrink(state);
+    for (const lead of POLARITIES) state = solderXt60Lead(state, lead, lead);
+    state = tieHarness(insulateXt60(state), "power");
+    expect(isWireRouted(state, "xt60:positive")).toBe(true);
+    expect(desolderXt60(state).harnesses.power).toEqual({ routeId: null, tied: false });
+  });
+
+  it("insulates the capacitor leads only after both are soldered and fixes it afterwards", () => {
+    let state = withSecuredStack();
+    state = solderDroneWire(state, "capacitor:positive");
+    expect(insulateCapacitor(state)).toBe(state);
+    state = solderDroneWire(state, "capacitor:negative");
+    state = insulateCapacitor(state);
+    expect(state.capacitorInsulated).toBe(true);
+    expect(removePart(state, "capacitor").capacitorInsulated).toBe(false);
+  });
+
+  it("invalidates electrical checks when the power lead is reworked", () => {
+    let state = withAllParts();
+    state = completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity");
+    expect(canPowerDrone(state)).toBe(true);
+    state = desolderXt60(state);
+    expect(state.polarityChecked).toBe(false);
+    expect(canPowerDrone(state)).toBe(false);
+  });
+
+  it("offers three routes per harness and exactly one without a defect", () => {
+    for (const id of HARNESS_IDS) {
+      expect(HARNESS_ROUTES[id]).toHaveLength(3);
+      expect(HARNESS_ROUTES[id].filter((route) => route.defect === null)).toHaveLength(1);
+      expect(getHarnessWireIds(id).length).toBeGreaterThan(0);
+    }
+    expect(HARNESS_IDS.flatMap(getHarnessWireIds).sort()).toEqual([...DRONE_WIRE_IDS].sort());
+  });
+
+  it("snaps the drag point only onto a route marker, and keeps markers and the home apart", () => {
+    for (const id of HARNESS_IDS) {
+      const home = getHarnessHandleHome(id);
+      expect(resolveHarnessDrop(id, { x: home[0], z: home[2] })).toBeNull();
+      for (const route of HARNESS_ROUTES[id]) {
+        expect(resolveHarnessDrop(id, { x: route.anchor[0] + HARNESS_SNAP_RADIUS * 0.6, z: route.anchor[2] })).toBe(route.id);
+        const others = HARNESS_ROUTES[id].filter((other) => other !== route);
+        for (const other of others) expect(Math.hypot(route.anchor[0] - other.anchor[0], route.anchor[2] - other.anchor[2])).toBeGreaterThan(HARNESS_SNAP_RADIUS * 2);
+      }
+    }
+  });
+
+  it("lays a harness only when all its wires are soldered and ties it only on a clean route", () => {
+    let state = setStackFasteners((["frame.bottom", "frame.arm.0", "motor.0", "stack.hardware", "stack.esc", "stack.fc"] as const).reduce(installPart, createFreeAssemblyState()), true);
+    state = solderDroneWire(solderDroneWire(state, "motor:0:0"), "motor:0:1");
+    expect(setHarnessRoute(state, "motor.0", "arm")).toBe(state);
+    expect(getHarnessBlockReason(state, "motor.0")).toContain("осталось: 1");
+    state = solderDroneWire(state, "motor:0:2");
+    expect(setHarnessTied(state, "motor.0", true)).toBe(state);
+    expect(getHarnessTieBlockReason(state, "motor.0", true)).toContain("уложите жгут");
+
+    state = setHarnessRoute(state, "motor.0", "loop");
+    expect(state.harnesses["motor.0"]).toEqual({ routeId: "loop", tied: false });
+    expect(setHarnessTied(state, "motor.0", true)).toBe(state);
+    expect(getHarnessTieBlockReason(state, "motor.0", true)).toContain("зону пропеллера");
+    expect(setHarnessRoute(state, "motor.0", "nowhere")).toBe(state);
+
+    state = setHarnessTied(setHarnessRoute(state, "motor.0", "arm"), "motor.0", true);
+    expect(isWireRouted(state, "motor:0:1")).toBe(true);
+    expect(isWireRouted(state, "motor:1:1")).toBe(false);
+    expect(setHarnessRoute(state, "motor.0", "taut")).toBe(state);
+    state = setHarnessRoute(setHarnessTied(state, "motor.0", false), "motor.0", null);
+    expect(state.harnesses["motor.0"]).toEqual({ routeId: null, tied: false });
+  });
+
+  it("names the loose harnesses that keep the frame open", () => {
+    let state = removePart(setTopPlateFasteners(removePart(setBatteryStrapped(withAllParts(), false), "battery"), false), "frame.top");
+    state = setHarnessTied(setHarnessTied(state, "vtx", false), "power", false);
+    const reason = getDronePartBlockReason(state, "frame.top");
+    expect(reason).toContain("Жгут видеопередатчика");
+    expect(reason).toContain("Силовой ввод");
+    expect(reason).not.toContain("Жгут камеры");
+  });
+
+  it("closes the frame with the top plate screws and keeps them under the battery", () => {
+    let state = removePart(setBatteryStrapped(withAllParts(), false), "battery");
+    expect(isFrameClosed(state)).toBe(true);
+    expect(removePart(state, "frame.top").parts["frame.top"].installed).toBe(true);
+    state = setTopPlateFasteners(state, false);
+    expect(isFrameClosed(state)).toBe(false);
+    expect(getPartOperation(state, "frame.top")).toMatchObject({ action: { kind: "fasten" }, pending: true });
+    expect(setDronePartInstalled(state, "battery", true)).toBe(state);
+    expect(getDronePartBlockReason(state, "battery")).toContain("крепёж верхней пластины");
+    state = setDronePartInstalled(setTopPlateFasteners(state, true), "battery", true);
+    expect(setTopPlateFasteners(state, false)).toBe(state);
+    expect(getTopPlateFastenerBlockReason(state, false)).toContain("аккумулятор");
+  });
+
+  it("invalidates checks when a tie is cut on a closed frame", () => {
+    let state = withAllParts();
+    state = completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity");
+    state = setHarnessTied(state, "motor.2", false);
+    expect(state.polarityChecked).toBe(false);
+    expect(canPowerDrone(state)).toBe(false);
+  });
+
+  it("connects the battery only when it is strapped and its balance lead is tucked", () => {
+    let state = setDronePartInstalled(removePart(setBatteryStrapped(withAllParts(), false), "battery"), "battery", true);
+    expect(getPartOperation(state, "battery")).toMatchObject({ action: { kind: "fasten" }, pending: true });
+    expect(getPowerSafetyBlockReason(state)).toContain("ремень");
+    expect(completeDroneCheck(state, "polarity")).toBe(state);
+    expect(tuckBalanceLead(state)).toBe(state);
+
+    state = setBatteryStrapped(state, true);
+    expect(getPartOperation(state, "battery")).toMatchObject({ action: { kind: "tuck" }, pending: true });
+    expect(getPowerSafetyBlockReason(state)).toContain("балансировочный");
+    expect(removePart(state, "battery").parts.battery.installed).toBe(true);
+
+    state = tuckBalanceLead(state);
+    expect(getPartOperation(state, "battery")).toMatchObject({ action: { kind: "unfasten" }, pending: false });
+    expect(getPartOperation(state, "battery").checks?.every((check) => check.passed)).toBe(true);
+    expect(getPowerSafetyBlockReason(state)).toBeNull();
+    state = completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity");
+    expect(canPowerDrone(state)).toBe(true);
+
+    state = toggleDronePower(state);
+    expect(setBatteryStrapped(state, false)).toBe(state);
+    state = setBatteryStrapped(toggleDronePower(state), false);
+    expect(state.parts.battery).toMatchObject({ fastenersInstalled: false, balanceLeadTucked: false });
+    expect(state.polarityChecked).toBe(false);
+    expect(state.powerTested).toBe(false);
+  });
+
+  it("never powers the video transmitter without its antenna", () => {
+    let state = withAllParts();
+    state = setAntennaInstalled(state, false);
+    expect(getPartOperation(state, "vtx")).toMatchObject({ action: { kind: "attach" }, pending: true });
+    expect(getPowerSafetyBlockReason(state)).toContain("антенну");
+    state = completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity");
+    expect(canPowerDrone(state)).toBe(false);
+
+    state = setAntennaInstalled(state, true);
+    state = toggleDronePower(completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity"));
+    expect(state.poweredOn).toBe(true);
+    expect(setAntennaInstalled(state, false)).toBe(state);
+    expect(setAntennaInstalled(createFreeAssemblyState(), true).parts.vtx.antennaInstalled).toBe(false);
+  });
+
+  function readyForPropellers() {
+    const checked = completeDroneCheck(completeDroneCheck(withAllParts(), "polarity"), "continuity");
+    return toggleDronePower(toggleDronePower(checked));
+  }
+
+  it("accepts a propeller on either motor with its spin direction and refuses the other two", () => {
+    let state = readyForPropellers();
+    expect(setDronePartInstalled(state, "propeller.0", true, "motor.1")).toBe(state);
+    const reason = getDronePartBlockReason(state, "propeller.0", "motor.1");
+    expect(reason).toContain("CW");
+    expect(reason).toContain("перевернётся");
+    expect(setDronePartInstalled(state, "propeller.1", true, "motor.3")).toBe(state);
+
+    state = setDronePartInstalled(state, "propeller.0", true, "motor.3");
+    expect(state.parts["propeller.0"]).toMatchObject({ installed: true, mountId: "motor.3" });
+    expect(getInstalledTarget(state.parts["propeller.0"], "propeller.0")).toEqual(DRONE_PART_LAYOUT["propeller.3"].target);
+    expect(setDronePartInstalled(state, "propeller.3", true, "motor.3")).toBe(state);
+    expect(getDronePartBlockReason(state, "propeller.3", "motor.3")).toContain("уже стоит");
+    state = setDronePartInstalled(state, "propeller.3", true, "motor.0");
+    state = setDronePartInstalled(setDronePartInstalled(state, "propeller.1", true), "propeller.2", true);
+    expect(PROPELLER_PART_IDS.map((id) => state.parts[id].mountId)).toEqual(["motor.3", "motor.1", "motor.2", "motor.0"]);
+  });
+
+  it("finds the motor under a dropped propeller", () => {
+    const [x, , z] = DRONE_PART_LAYOUT["motor.2"].target;
+    expect(resolvePropellerDrop({ x, z })).toBe("motor.2");
+    expect(resolvePropellerDrop({ x: 0, z: 0 })).toBeNull();
+  });
+
+  it("needs every propeller nut before the pre-flight checklist and keeps the power test when a nut changes", () => {
+    let state = readyForPropellers();
+    state = PROPELLER_PART_IDS.reduce((next, id) => setDronePartInstalled(next, id, true), state);
+    expect(getPartOperation(state, "propeller.1")).toMatchObject({ action: { kind: "fasten" }, pending: true });
+    expect(arePropellersSecured(state)).toBe(false);
+    expect(toggleDroneFlightCheck(state, "area")).toBe(state);
+
+    state = PROPELLER_PART_IDS.reduce((next, id) => setPropellerNut(next, id, true), state);
+    expect(arePropellersSecured(state)).toBe(true);
+    expect(state.powerTested).toBe(true);
+    for (const id of FLIGHT_CHECK_IDS) state = toggleDroneFlightCheck(state, id);
+    expect(isDroneFlightReady(state)).toBe(true);
+
+    expect(removePart(state, "propeller.0").parts["propeller.0"].installed).toBe(true);
+    state = setPropellerNut(state, "propeller.0", false);
+    expect(isDroneFlightReady(state)).toBe(false);
+    expect(state.powerTested).toBe(true);
+    state = removePart(state, "propeller.0");
+    expect(state.parts["propeller.0"]).toMatchObject({ installed: false, mountId: null });
+  });
+
+  it("keeps the motor screws under an installed propeller and blocks bench power with any propeller on", () => {
+    let state = readyForPropellers();
+    state = setDronePartInstalled(state, "propeller.2", true);
+    expect(getMotorFastenerBlockReason(state, "motor.2", false)).toContain("Пропеллер 3");
+    expect(getMotorFastenerBlockReason(state, "motor.1", false)).toBeNull();
+    state = completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity");
+    expect(state.polarityChecked).toBe(false);
+    expect(canPowerDrone(state)).toBe(false);
+  });
+
+  it("does not run checks without a stack", () => {
+    const state = completeDroneCheck(createFreeAssemblyState(), "polarity");
+    expect(state.polarityChecked).toBe(false);
+  });
+});

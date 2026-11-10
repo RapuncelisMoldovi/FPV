@@ -1,0 +1,18 @@
+node_modules/
+coverage/
+dist/
+*.log
+
+# Third-party source material: course PDFs, textbook, manufacturer manuals,
+# page scans and the text extracted from them. Kept on disk, never published.
+*.pdf
+references/
+research/
+course_visual/
+method2_visual/
+course_extracted.json
+method2_extracted.json
+method2_inspect.json
+
+# Local tooling
+.claude/

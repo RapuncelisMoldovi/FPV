@@ -1,0 +1,382 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { createFreeAssemblyState, getWireBoard } from "../../../features/free-assembly/free-assembly.js";
+import { FLIGHT_STACKS } from "../config/flight-stacks";
+import { getFlightStack } from "../config/flight-stacks";
+import { getDroneWireDefinitions } from "../config/drone-wiring";
+import { useLessonStore } from "./lesson-store";
+import { useFreeAssemblyStore } from "./free-assembly-store";
+
+function installStackBase() {
+  const store = useFreeAssemblyStore.getState();
+  store.setPartInstalled("frame.bottom", true);
+  store.setPartInstalled("frame.standoffs", true);
+  store.setPartInstalled("frame.sides", true);
+  store.setPartInstalled("stack.hardware", true);
+  store.setPartInstalled("stack.esc", true);
+  if (store.assembly.parts["stack.fc"].orientation !== 0) store.runPartOperation("stack.fc");
+  store.setPartInstalled("stack.fc", true);
+}
+
+function installMotor(id: "motor.0" | "motor.1") {
+  const store = useFreeAssemblyStore.getState();
+  if (store.assembly.parts[id].orientation !== 0) store.runPartOperation(id);
+  store.setPartInstalled(id, true);
+}
+
+function installArm(id: "frame.arm.0" | "frame.arm.1") {
+  const store = useFreeAssemblyStore.getState();
+  if (store.assembly.parts[id].orientation !== 0) store.runPartOperation(id);
+  store.setPartInstalled(id, true);
+  useFreeAssemblyStore.getState().runPartOperation(id);
+}
+
+function secureStack() {
+  useFreeAssemblyStore.getState().runPartOperation("stack.fc");
+}
+
+describe("free assembly interaction store", () => {
+  beforeEach(() => {
+    useFreeAssemblyStore.getState().reset();
+    useLessonStore.getState().selectStack("speedybee-f405-v4");
+  });
+
+  it("does not attach wires when parts are installed", () => {
+    installStackBase();
+    useFreeAssemblyStore.getState().setPartInstalled("camera", true);
+    expect(Object.values(useFreeAssemblyStore.getState().assembly.solderedWires).every((connected) => !connected)).toBe(true);
+  });
+
+  it("rejects a wrong pad and solders only the explicitly selected correct target", () => {
+    installStackBase();
+    const store = useFreeAssemblyStore.getState();
+    store.setPartInstalled("camera", true);
+    secureStack();
+    store.selectWire("camera:2");
+    store.selectWiringTarget({ board: "fc", kind: "pad", edge: "top", label: "5V" });
+    store.solderSelectedWire();
+    expect(useFreeAssemblyStore.getState().assembly.solderedWires["camera:2"]).toBe(false);
+    expect(useFreeAssemblyStore.getState().wiringFeedback?.type).toBe("error");
+
+    const wire = getDroneWireDefinitions(getFlightStack("speedybee-f405-v4")).find((item) => item.id === "camera:2")!;
+    useFreeAssemblyStore.getState().selectWiringTarget(wire.target);
+    useFreeAssemblyStore.getState().solderSelectedWire();
+    expect(useFreeAssemblyStore.getState().assembly.solderedWires["camera:2"]).toBe(true);
+    expect(useFreeAssemblyStore.getState().wiringFeedback?.type).toBe("success");
+  });
+
+  it("requires stack fastening but no separate wire preparation", () => {
+    installStackBase();
+    const store = useFreeAssemblyStore.getState();
+    store.setPartInstalled("camera", true);
+    store.selectWire("camera:2");
+    store.solderSelectedWire();
+    expect(useFreeAssemblyStore.getState().wiringFeedback?.text).toContain("крепёж стека");
+
+    secureStack();
+    const wire = getDroneWireDefinitions(getFlightStack("speedybee-f405-v4")).find((item) => item.id === "camera:2")!;
+    useFreeAssemblyStore.getState().selectWiringTarget(wire.target);
+    useFreeAssemblyStore.getState().solderSelectedWire();
+    expect(useFreeAssemblyStore.getState().assembly.solderedWires["camera:2"]).toBe(true);
+
+    useFreeAssemblyStore.getState().setStackLayerPosition("upper", [1, 0, 1]);
+    expect(useFreeAssemblyStore.getState().stackLayers.upper).toEqual([0, 0, 0]);
+    expect(useFreeAssemblyStore.getState().assemblyFeedback?.text).toContain("Стек закреплён");
+  });
+
+  it("keeps the selected equipment when entering and resetting the workbench", () => {
+    const store = useFreeAssemblyStore.getState();
+    store.setEquipment("frame", "iflight-nazgul5");
+    store.setEquipment("camera", "caddx-ratel-2");
+    store.setPartInstalled("frame.bottom", true);
+    store.startAssembly();
+
+    expect(useFreeAssemblyStore.getState().configuring).toBe(false);
+    expect(useFreeAssemblyStore.getState().equipment.frame).toBe("iflight-nazgul5");
+    expect(useFreeAssemblyStore.getState().equipment.camera).toBe("caddx-ratel-2");
+    expect(useFreeAssemblyStore.getState().assembly.parts["frame.bottom"].installed).toBe(false);
+
+    useFreeAssemblyStore.getState().setPartInstalled("camera", true);
+    useFreeAssemblyStore.getState().reset();
+    expect(useFreeAssemblyStore.getState().configuring).toBe(true);
+    expect(useFreeAssemblyStore.getState().equipment.frame).toBe("iflight-nazgul5");
+    expect(useFreeAssemblyStore.getState().equipment.camera).toBe("caddx-ratel-2");
+    expect(Object.values(useFreeAssemblyStore.getState().assembly.parts).every((part) => !part.installed)).toBe(true);
+  });
+
+  it("locks installed parts by default and requires unlocking before removal", () => {
+    const store = useFreeAssemblyStore.getState();
+    store.setPartInstalled("frame.bottom", true);
+    expect(useFreeAssemblyStore.getState().assembly.parts["frame.bottom"].locked).toBe(true);
+    store.setPartInstalled("frame.bottom", false);
+    expect(useFreeAssemblyStore.getState().assembly.parts["frame.bottom"].installed).toBe(true);
+    useFreeAssemblyStore.getState().togglePartLock("frame.bottom");
+    useFreeAssemblyStore.getState().setPartInstalled("frame.bottom", false);
+    expect(useFreeAssemblyStore.getState().assembly.parts["frame.bottom"].installed).toBe(false);
+  });
+
+  it("enforces physical prerequisites without imposing a global assembly order", () => {
+    const store = useFreeAssemblyStore.getState();
+    store.setPartInstalled("motor.0", true);
+    expect(useFreeAssemblyStore.getState().assembly.parts["motor.0"].installed).toBe(false);
+    expect(useFreeAssemblyStore.getState().assemblyFeedback?.text).toContain("Луч 1");
+
+    store.setPartInstalled("frame.bottom", true);
+    installArm("frame.arm.0");
+    installMotor("motor.0");
+    expect(useFreeAssemblyStore.getState().assembly.parts["motor.0"].installed).toBe(true);
+    expect(useFreeAssemblyStore.getState().assemblyFeedback?.type).toBe("success");
+  });
+
+  it("removes a motor with its arm and clears only that motor's wires", () => {
+    const store = useFreeAssemblyStore.getState();
+    store.setPartInstalled("frame.bottom", true);
+    installArm("frame.arm.0");
+    installMotor("motor.0");
+    installStackBase();
+    secureStack();
+    const wire = getDroneWireDefinitions(getFlightStack("speedybee-f405-v4")).find((item) => item.id === "motor:0:0")!;
+    useFreeAssemblyStore.getState().selectWire(wire.id);
+    useFreeAssemblyStore.getState().selectWiringTarget(wire.target);
+    useFreeAssemblyStore.getState().solderSelectedWire();
+    expect(useFreeAssemblyStore.getState().assembly.solderedWires[wire.id]).toBe(true);
+
+    useFreeAssemblyStore.getState().togglePartLock("motor.0");
+    useFreeAssemblyStore.getState().setPartInstalled("motor.0", false);
+    useFreeAssemblyStore.getState().runPartOperation("frame.arm.0");
+    useFreeAssemblyStore.getState().togglePartLock("frame.arm.0");
+    useFreeAssemblyStore.getState().setPartInstalled("frame.arm.0", false);
+    const state = useFreeAssemblyStore.getState().assembly;
+    expect(state.parts["frame.arm.0"].installed).toBe(false);
+    expect(state.parts["motor.0"].installed).toBe(false);
+    expect(state.solderedWires["motor:0:0"]).toBe(false);
+    expect(state.solderedWires["motor:1:0"]).toBe(false);
+    expect(useFreeAssemblyStore.getState().selectedWireId).toBeNull();
+  });
+
+  it("cascades removal from the bottom plate to dependent assemblies", () => {
+    installStackBase();
+    const store = useFreeAssemblyStore.getState();
+    installArm("frame.arm.1");
+    installMotor("motor.1");
+    store.togglePartLock("frame.bottom");
+    store.setPartInstalled("frame.bottom", false);
+    expect(useFreeAssemblyStore.getState().assemblyFeedback?.text).toContain("снимите крепёж");
+    store.togglePartLock("motor.1");
+    store.setPartInstalled("motor.1", false);
+    useFreeAssemblyStore.getState().runPartOperation("frame.arm.1");
+    useFreeAssemblyStore.getState().setPartInstalled("frame.bottom", false);
+
+    const { parts } = useFreeAssemblyStore.getState().assembly;
+    expect(parts["frame.arm.1"].installed).toBe(false);
+    expect(parts["motor.1"].installed).toBe(false);
+    expect(parts["stack.esc"].installed).toBe(false);
+    expect(parts["stack.fc"].installed).toBe(false);
+    expect(Object.values(useFreeAssemblyStore.getState().assembly.solderedWires).every((connected) => !connected)).toBe(true);
+  });
+
+  it("keeps the top plate open until internal assembly and wiring are complete", () => {
+    const store = useFreeAssemblyStore.getState();
+    store.setPartInstalled("frame.bottom", true);
+    store.setPartInstalled("frame.top", true);
+    expect(useFreeAssemblyStore.getState().assembly.parts["frame.top"].installed).toBe(false);
+    expect(useFreeAssemblyStore.getState().assemblyFeedback?.text).toContain("закрывает внутренний монтаж");
+  });
+
+  it("lays and ties a harness only after its wires are soldered and resets it on removal", () => {
+    installStackBase();
+    const store = useFreeAssemblyStore.getState();
+    store.setPartInstalled("camera", true);
+    secureStack();
+    store.selectHarness("camera");
+    store.setHarnessRoute("camera", "short");
+    expect(useFreeAssemblyStore.getState().assembly.harnesses.camera.routeId).toBeNull();
+    expect(useFreeAssemblyStore.getState().harnessFeedback?.type).toBe("error");
+
+    for (const wire of getDroneWireDefinitions(getFlightStack("speedybee-f405-v4")).filter((item) => item.partId === "camera")) {
+      useFreeAssemblyStore.getState().selectWire(wire.id);
+      useFreeAssemblyStore.getState().selectWiringTarget(wire.target);
+      useFreeAssemblyStore.getState().solderSelectedWire();
+    }
+    useFreeAssemblyStore.getState().setHarnessRoute("camera", "over");
+    expect(useFreeAssemblyStore.getState().assembly.harnesses.camera.routeId).toBe("over");
+    expect(useFreeAssemblyStore.getState().harnessFeedback).toMatchObject({ type: "error" });
+    useFreeAssemblyStore.getState().toggleHarnessTie("camera");
+    expect(useFreeAssemblyStore.getState().assembly.harnesses.camera.tied).toBe(false);
+
+    useFreeAssemblyStore.getState().setHarnessRoute("camera", "short");
+    expect(useFreeAssemblyStore.getState().harnessFeedback).toMatchObject({ type: "success" });
+    useFreeAssemblyStore.getState().toggleHarnessTie("camera");
+    expect(useFreeAssemblyStore.getState().assembly.harnesses.camera).toEqual({ routeId: "short", tied: true });
+
+    useFreeAssemblyStore.getState().togglePartLock("camera");
+    useFreeAssemblyStore.getState().setPartInstalled("camera", false);
+    expect(useFreeAssemblyStore.getState().assembly.harnesses.camera).toEqual({ routeId: null, tied: false });
+  });
+
+  it("opens the part card for a rejected arm and closes it once the pending operation is done", () => {
+    const store = useFreeAssemblyStore.getState();
+    store.setPartInstalled("frame.bottom", true);
+    expect(useFreeAssemblyStore.getState().activePartId).toBeNull();
+    store.setPartInstalled("frame.arm.1", true);
+    expect(useFreeAssemblyStore.getState().assemblyFeedback?.text).toContain("развёрнут");
+    expect(useFreeAssemblyStore.getState().activePartId).toBe("frame.arm.1");
+
+    useFreeAssemblyStore.getState().runPartOperation("frame.arm.1");
+    expect(useFreeAssemblyStore.getState().assembly.parts["frame.arm.1"].orientation).toBe(0);
+    expect(useFreeAssemblyStore.getState().activePartId).toBeNull();
+
+    useFreeAssemblyStore.getState().setPartInstalled("frame.arm.1", true);
+    expect(useFreeAssemblyStore.getState().activePartId).toBe("frame.arm.1");
+    useFreeAssemblyStore.getState().runPartOperation("frame.arm.1");
+    expect(useFreeAssemblyStore.getState().assembly.parts["frame.arm.1"].fastenersInstalled).toBe(true);
+    expect(useFreeAssemblyStore.getState().activePartId).toBeNull();
+  });
+
+  it("reports why an arm screw set cannot be removed under a motor", () => {
+    const store = useFreeAssemblyStore.getState();
+    store.setPartInstalled("frame.bottom", true);
+    installArm("frame.arm.0");
+    installMotor("motor.0");
+    useFreeAssemblyStore.getState().runPartOperation("frame.arm.0");
+    expect(useFreeAssemblyStore.getState().assembly.parts["frame.arm.0"].fastenersInstalled).toBe(true);
+    expect(useFreeAssemblyStore.getState().assemblyFeedback).toMatchObject({ type: "error" });
+    expect(useFreeAssemblyStore.getState().assemblyFeedback?.text).toContain("Мотор 1");
+  });
+
+  it("keeps the motor card open through screw choice, threadlocker and fastening", () => {
+    const store = useFreeAssemblyStore.getState();
+    store.setPartInstalled("frame.bottom", true);
+    installArm("frame.arm.1");
+    store.setPartInstalled("motor.1", true);
+    expect(useFreeAssemblyStore.getState().activePartId).toBe("motor.1");
+
+    useFreeAssemblyStore.getState().choosePartOption("motor.1", "m3x10");
+    useFreeAssemblyStore.getState().runPartOperation("motor.1");
+    useFreeAssemblyStore.getState().runPartOperation("motor.1");
+    expect(useFreeAssemblyStore.getState().assembly.parts["motor.1"].fastenersInstalled).toBe(true);
+    expect(useFreeAssemblyStore.getState().assemblyFeedback).toMatchObject({ type: "error" });
+    expect(useFreeAssemblyStore.getState().activePartId).toBe("motor.1");
+
+    useFreeAssemblyStore.getState().runPartOperation("motor.1");
+    useFreeAssemblyStore.getState().choosePartOption("motor.1", "m3x8");
+    useFreeAssemblyStore.getState().runPartOperation("motor.1");
+    useFreeAssemblyStore.getState().runPartOperation("motor.1");
+    expect(useFreeAssemblyStore.getState().assembly.parts["motor.1"]).toMatchObject({ fastenersInstalled: true, screwLength: "m3x8" });
+    expect(useFreeAssemblyStore.getState().assemblyFeedback).toMatchObject({ type: "success" });
+    expect(useFreeAssemblyStore.getState().activePartId).toBeNull();
+  });
+
+  it("explains a motor dropped on another motor's mount and leaves it on the table", () => {
+    const store = useFreeAssemblyStore.getState();
+    store.dropPart("motor.0", { x: 3.1, z: -3.1 });
+    expect(useFreeAssemblyStore.getState().assembly.parts["motor.0"].installed).toBe(false);
+    expect(useFreeAssemblyStore.getState().assemblyFeedback?.text).toContain("Мотор 2");
+  });
+
+  it("fastens the stack only while both boards are docked and keeps wires when it is unfastened", () => {
+    installStackBase();
+    expect(useFreeAssemblyStore.getState().activePartId).toBe("stack.fc");
+    useFreeAssemblyStore.getState().setStackLayerPosition("upper", [1, 0, 1]);
+    secureStack();
+    expect(useFreeAssemblyStore.getState().assembly.parts["stack.fc"].fastenersInstalled).toBe(false);
+    expect(useFreeAssemblyStore.getState().assemblyFeedback?.text).toContain("Состыкуйте платы");
+
+    useFreeAssemblyStore.getState().dockStackLayers();
+    secureStack();
+    expect(useFreeAssemblyStore.getState().assembly.parts["stack.fc"].fastenersInstalled).toBe(true);
+    expect(useFreeAssemblyStore.getState().activePartId).toBeNull();
+
+    const store = useFreeAssemblyStore.getState();
+    store.setPartInstalled("camera", true);
+    const wire = getDroneWireDefinitions(getFlightStack("speedybee-f405-v4")).find((item) => item.id === "camera:2")!;
+    store.selectWire(wire.id);
+    store.selectWiringTarget(wire.target);
+    store.solderSelectedWire();
+    useFreeAssemblyStore.getState().runPartOperation("stack.fc");
+    expect(useFreeAssemblyStore.getState().assembly.parts["stack.fc"].fastenersInstalled).toBe(false);
+    expect(useFreeAssemblyStore.getState().assembly.solderedWires["camera:2"]).toBe(true);
+  });
+
+  it("returns a removed board to the stack position and clears all wiring", () => {
+    installStackBase();
+    useFreeAssemblyStore.getState().setStackLayerPosition("upper", [1, 0, 1]);
+    useFreeAssemblyStore.getState().togglePartLock("stack.fc");
+    useFreeAssemblyStore.getState().setPartInstalled("stack.fc", false);
+    expect(useFreeAssemblyStore.getState().assembly.parts["stack.fc"].installed).toBe(false);
+    expect(useFreeAssemblyStore.getState().assembly.parts["stack.esc"].installed).toBe(true);
+    expect(useFreeAssemblyStore.getState().stackLayers.upper).toEqual([0, 0, 0]);
+  });
+
+  it("explains a swapped XT60 contact and a forgotten heat-shrink", () => {
+    installStackBase();
+    const store = useFreeAssemblyStore.getState();
+    store.solderXt60Lead("positive", "negative");
+    expect(useFreeAssemblyStore.getState().assembly.xt60.connector.positive).toBe(false);
+    expect(useFreeAssemblyStore.getState().wiringFeedback?.text).toContain("Переполюсовка");
+    store.solderXt60Lead("positive", "positive");
+    store.solderXt60Lead("negative", "negative");
+    useFreeAssemblyStore.getState().insulateXt60();
+    expect(useFreeAssemblyStore.getState().assembly.xt60.insulated).toBe(false);
+    expect(useFreeAssemblyStore.getState().wiringFeedback?.text).toContain("Термоусадка не надета");
+    useFreeAssemblyStore.getState().desolderXt60();
+    useFreeAssemblyStore.getState().fitXt60Heatshrink();
+    useFreeAssemblyStore.getState().solderXt60Lead("positive", "positive");
+    useFreeAssemblyStore.getState().solderXt60Lead("negative", "negative");
+    useFreeAssemblyStore.getState().insulateXt60();
+    expect(useFreeAssemblyStore.getState().assembly.xt60.insulated).toBe(true);
+  });
+
+  it("maps every wire to the board its pad is on", () => {
+    for (const stack of FLIGHT_STACKS) {
+      for (const wire of getDroneWireDefinitions(stack)) {
+        expect(getWireBoard(wire.id)).toBe(wire.target.board === "esc" ? "stack.esc" : "stack.fc");
+      }
+    }
+  });
+
+  it("opens the top plate card for its screws and can hide the plate without removing it", () => {
+    const store = useFreeAssemblyStore.getState();
+    store.toggleTopPlateHidden();
+    expect(useFreeAssemblyStore.getState().topPlateHidden).toBe(false);
+    useFreeAssemblyStore.setState({ assembly: { ...store.assembly, parts: { ...store.assembly.parts, "frame.top": { installed: true, locked: true, fastenersInstalled: false } } } });
+    useFreeAssemblyStore.getState().toggleTopPlateHidden();
+    expect(useFreeAssemblyStore.getState().topPlateHidden).toBe(true);
+    expect(useFreeAssemblyStore.getState().assembly.parts["frame.top"].installed).toBe(true);
+    useFreeAssemblyStore.getState().runPartOperation("frame.top");
+    expect(useFreeAssemblyStore.getState().assembly.parts["frame.top"].fastenersInstalled).toBe(true);
+  });
+
+  it("asks for the VTX antenna right after the transmitter is installed", () => {
+    const store = useFreeAssemblyStore.getState();
+    store.setPartInstalled("frame.bottom", true);
+    store.setPartInstalled("vtx", true);
+    expect(useFreeAssemblyStore.getState().activePartId).toBe("vtx");
+    useFreeAssemblyStore.getState().runPartOperation("vtx");
+    expect(useFreeAssemblyStore.getState().assembly.parts.vtx.antennaInstalled).toBe(true);
+    expect(useFreeAssemblyStore.getState().activePartId).toBeNull();
+    expect(useFreeAssemblyStore.getState().assemblyFeedback?.text).toContain("Антенна прикручена");
+  });
+
+  it("drops a propeller on the motor under the pointer and explains a wrong spin direction", () => {
+    const base = createFreeAssemblyState();
+    useFreeAssemblyStore.setState({ assembly: { ...base, powerTested: true, parts: Object.fromEntries(Object.entries(base.parts).map(([id, part]) => [id, id.startsWith("propeller.") ? part : { ...part, installed: true }])) as typeof base.parts } });
+    const store = useFreeAssemblyStore.getState();
+    store.dropPart("propeller.0", { x: 3.1, z: -3.1 });
+    expect(useFreeAssemblyStore.getState().assembly.parts["propeller.0"].installed).toBe(false);
+    expect(useFreeAssemblyStore.getState().assemblyFeedback?.text).toContain("перевернётся");
+
+    useFreeAssemblyStore.getState().dropPart("propeller.0", { x: -3.1, z: -3.1 });
+    expect(useFreeAssemblyStore.getState().assembly.parts["propeller.0"]).toMatchObject({ installed: true, mountId: "motor.3" });
+    expect(useFreeAssemblyStore.getState().activePartId).toBe("propeller.0");
+    useFreeAssemblyStore.getState().runPartOperation("propeller.0");
+    expect(useFreeAssemblyStore.getState().assembly.parts["propeller.0"].fastenersInstalled).toBe(true);
+    expect(useFreeAssemblyStore.getState().activePartId).toBeNull();
+  });
+
+  it("ignores flight checks until the airframe is eligible", () => {
+    const before = useFreeAssemblyStore.getState().assembly;
+    useFreeAssemblyStore.getState().toggleFlightCheck("propellers");
+    expect(useFreeAssemblyStore.getState().assembly).toBe(before);
+    expect(Object.values(before.flightChecks).every((checked) => !checked)).toBe(true);
+  });
+});

@@ -1,0 +1,858 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { OrbitControls } from "@react-three/drei";
+import { Eye, EyeOff } from "lucide-react";
+import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
+import { CatmullRomCurve3, DoubleSide, ExtrudeGeometry, MathUtils, Plane, Raycaster, Shape, TubeGeometry, Vector2, Vector3, type Object3D } from "three";
+import {
+  ASSEMBLY_TABLE_BOUNDS,
+  DRONE_PART_IDS,
+  DRONE_PART_LABELS,
+  DRONE_PART_LAYOUT,
+  FRAME_ARM_IDS,
+  MOTOR_PART_IDS,
+  MOTOR_SPIN,
+  PROPELLER_PART_IDS,
+  PROPELLER_SPIN,
+  getHarnessRoute,
+  getHarnessWireIds,
+  getPropellerOnMotor,
+  getWireHarness,
+  isDroneWireOwnerInstalled,
+  isPropellerPartId,
+  isStackInstalled,
+  isStackSecured,
+  isWireRouted,
+  type HarnessId,
+  type PropellerPartId,
+} from "../../../features/free-assembly/free-assembly.js";
+import { getEquipmentOption } from "../config/drone-equipment";
+import { getFlightStack, type Point3 } from "../config/flight-stacks";
+import {
+  droneTargetKey,
+  getDroneWireDefinitions,
+  getEscConnectionTargets,
+  getFcConnectionTargets,
+  type DroneWireDefinition,
+} from "../config/drone-wiring";
+import { useFreeAssemblyStore, type StackLayer } from "../store/free-assembly-store";
+import { useLessonStore, type CameraPreset } from "../store/lesson-store";
+import { ComponentPanel } from "../components/ComponentPanel";
+import { PartOperationCard } from "../components/PartOperationCard";
+import { FlightController } from "./FlightController";
+import {
+  CameraModule,
+  CapacitorModule,
+  FrameArm,
+  FrameBottom,
+  FrameSides,
+  FrameStandoffs,
+  FrameTop,
+  MotorUnit,
+  ReceiverModule,
+  VtxModule,
+  Xt60Plug,
+} from "./DroneParts";
+import { AssemblyDragEvents, AssemblyDropTarget, AssemblyObject } from "./AssemblyObject";
+import { MOTOR_POSITIONS } from "./drone-geometry";
+import { HarnessRouteMarkers, HarnessTies, type HarnessEndpoints } from "./HarnessRouting";
+import { droneTargetToWorld } from "./esc-layout";
+import { useAssemblyDrag, type AssemblyDragCallbacks, type AssemblyDragState } from "./use-assembly-drag";
+
+const FREE_CAMERAS: Record<CameraPreset, { position: Point3; target: Point3 }> = {
+  ISO: { position: [11.8, 10.2, 14.2], target: [0, 0.65, 0.45] },
+  TOP: { position: [0, 17.5, 0.01], target: [0, 0.25, 0.4] },
+  CLOSE: { position: [6.4, 6.1, 7.8], target: [0, 0.95, 0] },
+  SIDE: { position: [12.5, 5.8, 8.5], target: [0, 0.85, 0.4] },
+};
+
+const FREE_STACK_SCALE = 0.78;
+
+interface LayerDragState {
+  layer: StackLayer;
+  startPosition: Point3;
+  offsetX: number;
+  offsetZ: number;
+  planeY: number;
+}
+
+interface LayerDragCallbacks {
+  onBegin: (layer: StackLayer, pointer: { x: number; z: number }, planeY: number) => void;
+  onMove: (point: { x: number; z: number }) => void;
+  onEnd: () => void;
+  onCancel: () => void;
+  onHover: (layer: StackLayer | null) => void;
+}
+
+function getFreeCameraPosition(preset: CameraPreset, aspect: number): Point3 {
+  const { position, target } = FREE_CAMERAS[preset];
+  const fitScale = Math.max(1, 1.08 / aspect);
+  return position.map((value, axis) => target[axis] + (value - target[axis]) * fitScale) as Point3;
+}
+
+function FreeCameraRig({ preset, dragging }: { preset: CameraPreset; dragging: boolean }) {
+  const camera = useThree((state) => state.camera);
+  const size = useThree((state) => state.size);
+  const controls = useRef<OrbitControlsImpl>(null);
+  useEffect(() => {
+    const next = FREE_CAMERAS[preset];
+    camera.position.set(...getFreeCameraPosition(preset, size.width / size.height));
+    camera.lookAt(...next.target);
+    if (controls.current) {
+      controls.current.target.set(...next.target);
+      controls.current.update();
+    }
+  }, [camera, preset, size.height, size.width]);
+  return (
+    <OrbitControls
+      ref={controls}
+      makeDefault
+      enabled={!dragging}
+      enablePan={false}
+      minDistance={5}
+      maxDistance={40}
+      minPolarAngle={0.12}
+      maxPolarAngle={Math.PI / 2.05}
+      zoomSpeed={0.7}
+      rotateSpeed={0.55}
+    />
+  );
+}
+
+function ReadyFrame({ onReady }: { onReady: () => void }) {
+  const sent = useRef(false);
+  useFrame(() => {
+    if (!sent.current) {
+      sent.current = true;
+      onReady();
+    }
+  });
+  return null;
+}
+
+function SolderJoint({ position, radius = 0.065 }: { position: Point3; radius?: number }) {
+  return (
+    <mesh position={position} scale={[1, 0.58, 1]} castShadow>
+      <sphereGeometry args={[radius, 16, 12]} />
+      <meshStandardMaterial color="#c9d0cb" metalness={0.88} roughness={0.22} />
+    </mesh>
+  );
+}
+
+function SingleWire({
+  from,
+  to,
+  color,
+  radius = 0.026,
+  lift = 0.18,
+  joint = true,
+  tip = "insulated",
+  opacity = 1,
+  routed = false,
+  via,
+}: {
+  from: Point3;
+  to: Point3;
+  color: string;
+  radius?: number;
+  lift?: number;
+  joint?: boolean;
+  tip?: "insulated" | "stripped" | "tinned";
+  opacity?: number;
+  routed?: boolean;
+  /** Point of the harness route the wire is laid through. */
+  via?: Point3;
+}) {
+  const geometry = useMemo(() => {
+    if (via) {
+      return new TubeGeometry(new CatmullRomCurve3([
+        new Vector3(...from),
+        new Vector3(...via),
+        new Vector3(to[0], to[1] + 0.05, to[2]),
+        new Vector3(...to),
+      ]), 26, radius, 8, false);
+    }
+    const effectiveLift = routed ? Math.min(lift, 0.035) : lift;
+    const midpoint = new Vector3((from[0] + to[0]) / 2, Math.max(from[1], to[1]) + effectiveLift, (from[2] + to[2]) / 2);
+    return new TubeGeometry(new CatmullRomCurve3([
+      new Vector3(...from),
+      new Vector3(from[0] * 0.65 + to[0] * 0.35, Math.max(from[1], to[1]) + effectiveLift * 0.75, from[2] * 0.65 + to[2] * 0.35),
+      midpoint,
+      new Vector3(to[0], to[1] + Math.min(0.1, effectiveLift * 0.4), to[2]),
+      new Vector3(...to),
+    ]), 22, radius, 8, false);
+  }, [from, to, via, radius, lift, routed]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  return (
+    <group>
+      <mesh geometry={geometry} castShadow>
+        <meshStandardMaterial color={color} roughness={0.62} transparent={opacity < 1} opacity={opacity} />
+      </mesh>
+      {joint && <SolderJoint position={to} radius={radius * 1.85} />}
+      {!joint && tip !== "insulated" && (
+        <mesh position={to} scale={[1, 0.7, 1]} castShadow>
+          <sphereGeometry args={[radius * 1.15, 12, 8]} />
+          <meshStandardMaterial
+            color={tip === "tinned" ? "#cbd2cf" : "#b97845"}
+            metalness={tip === "tinned" ? 0.86 : 0.72}
+            roughness={tip === "tinned" ? 0.24 : 0.4}
+          />
+        </mesh>
+      )}
+    </group>
+  );
+}
+
+function wireSource(wire: DroneWireDefinition, peripheralCount: number): Point3 {
+  const index = wire.connectionIndex ?? 0;
+  if (wire.partId === "motors") {
+    const [x, y, z] = MOTOR_POSITIONS[wire.motorIndex!]!;
+    const phase = wire.phaseIndex!;
+    return [x * 0.88, y + 0.02 + phase * 0.025, z * 0.88 + (phase - 1) * 0.07];
+  }
+  const offset = (index - (peripheralCount - 1) / 2) * 0.075;
+  if (wire.partId === "camera") return [offset, 1.3, -1.34];
+  if (wire.partId === "vtx") return [0.35, 1.13 + index * 0.018, 1.25 + offset];
+  if (wire.partId === "receiver") return [-0.5, 1.07 + index * 0.018, 1.25 + offset];
+  if (wire.partId === "capacitor") return [wire.polarity === "positive" ? -1.1 : -1.3, 0.84, 1.65];
+  return [wire.polarity === "positive" ? -0.16 : 0.16, 0.64, 2.02];
+}
+
+function looseWireEnd(wire: DroneWireDefinition, from: Point3): Point3 {
+  const index = wire.connectionIndex ?? 0;
+  if (wire.partId === "motors") return [from[0] * 0.95, from[1] + 0.12, from[2] * 0.95 + (wire.phaseIndex! - 1) * 0.04];
+  if (wire.partId === "camera") return [from[0], from[1] + 0.09, from[2] + 0.28 + index * 0.035];
+  if (wire.partId === "vtx" || wire.partId === "receiver") return [from[0] - 0.27 - index * 0.025, from[1] + 0.08, from[2] + 0.12];
+  if (wire.partId === "capacitor") return [from[0], from[1] + 0.08, from[2] + 0.27];
+  return [from[0], from[1] + 0.05, from[2] - 0.24];
+}
+
+function DroneWiring() {
+  const selectedStackId = useLessonStore((state) => state.selectedStackId);
+  const assembly = useFreeAssemblyStore((state) => state.assembly);
+  const selectedWireId = useFreeAssemblyStore((state) => state.selectedWireId);
+  const pendingTarget = useFreeAssemblyStore((state) => state.pendingTarget);
+  const config = getFlightStack(selectedStackId);
+  const wires = useMemo(() => getDroneWireDefinitions(config), [config]);
+
+  return wires.map((wire) => {
+    if (!isDroneWireOwnerInstalled(assembly, wire.id)) return null;
+    const count = wire.partId === "camera" || wire.partId === "vtx" || wire.partId === "receiver" ? config.wiring[wire.partId].length : 2;
+    const from = wireSource(wire, count);
+    const soldered = Boolean(assembly.solderedWires[wire.id]);
+    const routed = isWireRouted(assembly, wire.id);
+    const harnessId = getWireHarness(wire.id);
+    const route = soldered ? getHarnessRoute(assembly, harnessId) : null;
+    const bundle = getHarnessWireIds(harnessId);
+    const spread = (bundle.indexOf(wire.id) - (bundle.length - 1) / 2) * 0.045;
+    const preview = selectedWireId === wire.id && pendingTarget && !soldered;
+    const to = soldered
+      ? droneTargetToWorld(config, wire.target)
+      : preview
+        ? droneTargetToWorld(config, pendingTarget)
+        : looseWireEnd(wire, from);
+    const heavy = wire.partId === "capacitor" || wire.partId === "xt60";
+    return (
+      <SingleWire
+        key={wire.id}
+        from={from}
+        to={to}
+        color={wire.color}
+        radius={wire.partId === "motors" ? 0.036 : heavy ? 0.042 : 0.022}
+        lift={heavy ? 0.12 : 0.16}
+        joint={soldered}
+        tip="stripped"
+        opacity={preview ? 0.58 : 1}
+        routed={routed}
+        via={route ? [route.anchor[0] + spread, route.anchor[1], route.anchor[2]] : undefined}
+      />
+    );
+  });
+}
+
+const averagePoint = (points: Point3[]): Point3 => [0, 1, 2].map((axis) => points.reduce((sum, point) => sum + point[axis]!, 0) / points.length) as Point3;
+
+/** Route markers of the active harness, with previews drawn between its real wire ends. */
+function ActiveHarnessRoutes({ onDraggingChange, onHoverChange }: { onDraggingChange: (id: HarnessId | null) => void; onHoverChange: (label: string | null) => void }) {
+  const selectedStackId = useLessonStore((state) => state.selectedStackId);
+  const activeHarnessId = useFreeAssemblyStore((state) => state.activeHarnessId);
+  const config = getFlightStack(selectedStackId);
+  const endpoints = useMemo<HarnessEndpoints | null>(() => {
+    if (!activeHarnessId) return null;
+    const wires = getDroneWireDefinitions(config).filter((wire) => getWireHarness(wire.id) === activeHarnessId);
+    if (wires.length === 0) return null;
+    return {
+      from: averagePoint(wires.map((wire) => wireSource(wire, wire.partId === "camera" || wire.partId === "vtx" || wire.partId === "receiver" ? config.wiring[wire.partId].length : 2))),
+      to: averagePoint(wires.map((wire) => droneTargetToWorld(config, wire.target))),
+    };
+  }, [activeHarnessId, config]);
+  return <HarnessRouteMarkers endpoints={endpoints} onDraggingChange={onDraggingChange} onHoverChange={onHoverChange} />;
+}
+
+function WiringTargets() {
+  const selectedStackId = useLessonStore((state) => state.selectedStackId);
+  const selectedWireId = useFreeAssemblyStore((state) => state.selectedWireId);
+  const pendingTarget = useFreeAssemblyStore((state) => state.pendingTarget);
+  const solderedWires = useFreeAssemblyStore((state) => state.assembly.solderedWires);
+  const selectWiringTarget = useFreeAssemblyStore((state) => state.selectWiringTarget);
+  const config = getFlightStack(selectedStackId);
+  const wire = getDroneWireDefinitions(config).find((item) => item.id === selectedWireId);
+  if (!wire || solderedWires[wire.id]) return null;
+  const targets = wire.target.board === "fc" ? getFcConnectionTargets(config) : getEscConnectionTargets();
+  return (
+    <group>
+      {targets.map((target) => {
+        const key = droneTargetKey(target);
+        const point = droneTargetToWorld(config, target);
+        const selected = pendingTarget && droneTargetKey(pendingTarget) === key;
+        return (
+          <mesh
+            key={key}
+            position={[point[0], point[1] + 0.045, point[2]]}
+            userData={{ wiringTarget: key }}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              selectWiringTarget(target);
+            }}
+          >
+            <boxGeometry args={[target.board === "esc" && target.kind === "battery" ? 0.25 : 0.18, 0.1, target.board === "esc" && target.kind === "battery" ? 0.25 : 0.18]} />
+            <meshBasicMaterial color={selected ? "#c8f57a" : "#d7b75d"} transparent opacity={selected ? 0.85 : 0.38} wireframe depthWrite={false} />
+          </mesh>
+        );
+      })}
+    </group>
+  );
+}
+
+function BatteryPack({ connected }: { connected: boolean }) {
+  const battery = useFreeAssemblyStore((state) => getEquipmentOption("battery", state.equipment.battery));
+  const strapped = useFreeAssemblyStore((state) => Boolean(state.assembly.parts.battery.fastenersInstalled));
+  const balanceTucked = useFreeAssemblyStore((state) => Boolean(state.assembly.parts.battery.balanceLeadTucked));
+  const [length, height, width] = battery.visual.batterySize ?? [2.4, 0.82, 1.5];
+  return (
+    <group userData={{ batteryConnected: connected, batteryStrapped: strapped, balanceTucked }}>
+      <mesh castShadow>
+        <boxGeometry args={[length, height, width]} />
+        <meshStandardMaterial color={battery.visual.bodyColor ?? "#3a4134"} roughness={0.65} />
+      </mesh>
+      {strapped && (
+        <group userData={{ batteryStrap: true }}>
+          <mesh position={[0, height / 2 + 0.02, 0]} castShadow>
+            <boxGeometry args={[0.48, 0.07, width + 0.08]} />
+            <meshStandardMaterial color="#171d1a" roughness={0.82} />
+          </mesh>
+          {[-1, 1].map((side) => (
+            <mesh key={side} position={[0, -0.02, side * (width / 2 + 0.02)]}>
+              <boxGeometry args={[0.48, height + 0.06, 0.045]} />
+              <meshStandardMaterial color="#171d1a" roughness={0.82} />
+            </mesh>
+          ))}
+        </group>
+      )}
+      <group position={balanceTucked ? [-0.5, height / 2 + 0.07, 0] : [-length / 2 - 0.12, -height / 2 + 0.1, 0.42]} rotation={balanceTucked ? [0, 0, 0] : [0, 0, 0.9]}>
+        <mesh>
+          <boxGeometry args={[0.3, 0.07, 0.34]} />
+          <meshStandardMaterial color="#e9ebe4" roughness={0.6} />
+        </mesh>
+        <mesh position={[0.24, 0, 0]}>
+          <boxGeometry args={[0.2, 0.035, 0.26]} />
+          <meshStandardMaterial color="#3c4a5a" roughness={0.7} />
+        </mesh>
+      </group>
+      <mesh position={[0.65, height / 2 + 0.015, 0]}>
+        <boxGeometry args={[0.55, 0.025, 0.82]} />
+        <meshStandardMaterial color={battery.visual.accentColor ?? "#a6ad91"} roughness={0.7} />
+      </mesh>
+      {[-0.22, 0, 0.22].map((z) => (
+        <mesh key={z} position={[0.65, 0.445, z]}>
+          <boxGeometry args={[0.34, 0.012, 0.055]} />
+          <meshStandardMaterial color="#333a31" roughness={0.7} />
+        </mesh>
+      ))}
+      <SingleWire
+        from={[0.18, 0.02, 0.83]}
+        to={connected ? [0.17, -1.73, 2.715] : [0.42, -0.65, 1.6]}
+        color="#a84438"
+        radius={0.068}
+        lift={connected ? 0.12 : 0.2}
+        joint={false}
+      />
+      <SingleWire
+        from={[-0.18, 0.02, 0.83]}
+        to={connected ? [-0.17, -1.73, 2.715] : [-0.42, -0.65, 1.6]}
+        color="#222825"
+        radius={0.068}
+        lift={connected ? 0.1 : 0.18}
+        joint={false}
+      />
+      {connected && <pointLight position={[0, -0.1, -0.25]} color="#c8f57a" intensity={1.4} distance={4} />}
+    </group>
+  );
+}
+
+/** One propeller; clockwise and counter-clockwise blades are mirror images of each other. */
+function PropellerUnit({ id }: { id: PropellerPartId }) {
+  const nutTightened = useFreeAssemblyStore((state) => Boolean(state.assembly.parts[id].fastenersInstalled));
+  const clockwise = PROPELLER_SPIN[id] === "cw";
+  const blade = useMemo(() => {
+    const shape = new Shape();
+    shape.moveTo(0.1, -0.08);
+    shape.bezierCurveTo(0.42, -0.18, 1.15, -0.2, 1.38, -0.02);
+    shape.bezierCurveTo(1.45, 0.08, 0.85, 0.2, 0.28, 0.13);
+    shape.quadraticCurveTo(0.12, 0.1, 0.1, -0.08);
+    return new ExtrudeGeometry(shape, { depth: 0.035, bevelEnabled: true, bevelSize: 0.015, bevelThickness: 0.012, bevelSegments: 2, curveSegments: 12 });
+  }, []);
+  useEffect(() => () => blade.dispose(), [blade]);
+  return (
+    <group userData={{ propeller: id, spin: PROPELLER_SPIN[id] }}>
+      <group scale={[clockwise ? 1 : -1, 1, 1]}>
+        {[0, 1, 2].map((index) => (
+          <group key={index} rotation={[0, index * Math.PI * 2 / 3, 0]}>
+            <mesh geometry={blade} rotation={[-Math.PI / 2 + 0.22, 0, 0]} castShadow>
+              <meshStandardMaterial color={clockwise ? "#54675d" : "#6b5a48"} metalness={0.12} roughness={0.42} side={DoubleSide} />
+            </mesh>
+          </group>
+        ))}
+      </group>
+      <mesh position={[0, 0.035, 0]} castShadow>
+        <cylinderGeometry args={[0.17, 0.19, 0.12, 24]} />
+        <meshStandardMaterial color="#242c28" metalness={0.72} roughness={0.3} />
+      </mesh>
+      {nutTightened && (
+        <mesh position={[0, 0.12, 0]} castShadow userData={{ propellerNut: true }}>
+          <cylinderGeometry args={[0.105, 0.105, 0.09, 6]} />
+          <meshStandardMaterial color="#9da8a1" metalness={0.86} roughness={0.25} />
+        </mesh>
+      )}
+    </group>
+  );
+}
+
+/** While a propeller is carried: a drop zone on every free motor and an arrow showing which way that motor spins. */
+function PropellerMounts() {
+  const assembly = useFreeAssemblyStore((state) => state.assembly);
+  return (
+    <group userData={{ propellerMounts: true }}>
+      {MOTOR_PART_IDS.map((motorId, index) => {
+        if (getPropellerOnMotor(assembly, motorId)) return null;
+        const [x, y, z] = DRONE_PART_LAYOUT[PROPELLER_PART_IDS[index]!].target;
+        const clockwise = MOTOR_SPIN[motorId] === "cw";
+        return (
+          <group key={motorId} position={[x, y, z]}>
+            <mesh position={[0, 0.05, 0]}>
+              <cylinderGeometry args={[1.45, 1.45, 0.3, 32]} />
+              <meshBasicMaterial color="#c8f57a" transparent opacity={0.2} wireframe depthWrite={false} />
+            </mesh>
+            {/* Seen from above, a clockwise arrow is the counter-clockwise one mirrored. */}
+            <group position={[0, 0.5, 0]} scale={[clockwise ? -1 : 1, 1, 1]}>
+              <mesh rotation={[Math.PI / 2, 0, 0]}>
+                <torusGeometry args={[0.62, 0.035, 8, 32, Math.PI * 1.4]} />
+                <meshBasicMaterial color="#f0d98a" />
+              </mesh>
+              <mesh position={[0.62, 0, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+                <coneGeometry args={[0.11, 0.26, 12]} />
+                <meshBasicMaterial color="#f0d98a" />
+              </mesh>
+            </group>
+          </group>
+        );
+      })}
+    </group>
+  );
+}
+
+function LayerPointerPriority({ enabled, onBegin }: { enabled: boolean; onBegin: LayerDragCallbacks["onBegin"] }) {
+  const gl = useThree((state) => state.gl);
+  const camera = useThree((state) => state.camera);
+  const scene = useThree((state) => state.scene);
+  const onBeginRef = useRef(onBegin);
+  useEffect(() => {
+    onBeginRef.current = onBegin;
+  }, [onBegin]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const raycaster = new Raycaster();
+    const pointer = new Vector2();
+    const pointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      const bounds = gl.domElement.getBoundingClientRect();
+      pointer.set(
+        ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
+        -((event.clientY - bounds.top) / bounds.height) * 2 + 1,
+      );
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(scene.children, true);
+      if (hits.some((hit) => hit.object.userData.wiringTarget || hit.object.userData.harnessHandle || hit.object.userData.harnessMarker)) return;
+      for (const hit of hits) {
+        if (hit.object.userData.componentId || hit.object.userData.wiringTarget) return;
+        let current: Object3D | null = hit.object;
+        let layer: StackLayer | null = null;
+        let owner: Object3D | null = null;
+        while (current && !owner) {
+          const candidate = current.userData.stackLayer;
+          if (!layer && (candidate === "upper" || candidate === "lower")) layer = candidate;
+          if (current.userData.partId) owner = current;
+          current = current.parent;
+        }
+        if (owner && !String(owner.userData.partId).startsWith("stack.")) return;
+        // An unlocked board is grabbed as a whole part; only an installed, locked one slides as a stack layer.
+        if (layer && owner && (!owner.userData.installed || !owner.userData.locked)) return;
+        if (!layer) continue;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        gl.domElement.setPointerCapture(event.pointerId);
+        onBeginRef.current(layer, { x: hit.point.x, z: hit.point.z }, hit.point.y);
+        return;
+      }
+    };
+    gl.domElement.addEventListener("pointerdown", pointerDown, { capture: true });
+    return () => gl.domElement.removeEventListener("pointerdown", pointerDown, { capture: true });
+  }, [camera, enabled, gl, scene]);
+  return null;
+}
+
+function LayerDragEvents({ active, dragRef, callbacks }: { active: boolean; dragRef: { current: LayerDragState | null }; callbacks: LayerDragCallbacks }) {
+  const gl = useThree((state) => state.gl);
+  const camera = useThree((state) => state.camera);
+  const callbacksRef = useRef(callbacks);
+  useEffect(() => {
+    callbacksRef.current = callbacks;
+  }, [callbacks]);
+
+  useEffect(() => {
+    if (!active) return;
+    const raycaster = new Raycaster();
+    const pointer = new Vector2();
+    const plane = new Plane(new Vector3(0, 1, 0), 0);
+    const intersection = new Vector3();
+    const move = (event: PointerEvent) => {
+      const current = dragRef.current;
+      if (!current) return;
+      event.preventDefault();
+      const bounds = gl.domElement.getBoundingClientRect();
+      pointer.set(
+        ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
+        -((event.clientY - bounds.top) / bounds.height) * 2 + 1,
+      );
+      raycaster.setFromCamera(pointer, camera);
+      plane.constant = -current.planeY;
+      if (raycaster.ray.intersectPlane(plane, intersection)) {
+        callbacksRef.current.onMove({ x: intersection.x, z: intersection.z });
+      }
+    };
+    const finish = (event: PointerEvent) => {
+      callbacksRef.current.onEnd();
+      if (gl.domElement.hasPointerCapture(event.pointerId)) gl.domElement.releasePointerCapture(event.pointerId);
+    };
+    const cancel = (event: PointerEvent) => {
+      callbacksRef.current.onCancel();
+      if (gl.domElement.hasPointerCapture(event.pointerId)) gl.domElement.releasePointerCapture(event.pointerId);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", cancel);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", cancel);
+    };
+  }, [active, camera, dragRef, gl]);
+  return null;
+}
+
+const STACK_MOUNT_HOLES: Array<[number, number]> = [[-1.19, -1.19], [1.19, -1.19], [-1.19, 1.19], [1.19, 1.19]];
+
+/** Insulating standoffs under the ESC with rubber dampers that carry the FC. */
+function StackHardware() {
+  return (
+    <group userData={{ stackHardware: true }}>
+      {STACK_MOUNT_HOLES.map(([x, z]) => (
+        <group key={`${x}:${z}`} position={[x, 0, z]}>
+          <mesh position={[0, 0.58, 0]} castShadow>
+            <cylinderGeometry args={[0.095, 0.095, 0.2, 16]} />
+            <meshStandardMaterial color="#c8c6b1" roughness={0.56} />
+          </mesh>
+          <mesh position={[0, 0.82, 0]}>
+            <cylinderGeometry args={[0.045, 0.045, 0.7, 12]} />
+            <meshStandardMaterial color="#aab2ad" metalness={0.76} roughness={0.32} />
+          </mesh>
+          <mesh position={[0, 0.93, 0]} castShadow>
+            <cylinderGeometry args={[0.12, 0.12, 0.36, 16]} />
+            <meshStandardMaterial color="#343b37" roughness={0.9} />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  );
+}
+
+/** Nut set that clamps the FC on its dampers. */
+function StackFasteners() {
+  return (
+    <group userData={{ stackFasteners: true }}>
+      {STACK_MOUNT_HOLES.map(([x, z]) => (
+        <group key={`${x}:${z}`} position={[x, 0, z]}>
+          <mesh position={[0, 1.13, 0]}>
+            <cylinderGeometry args={[0.15, 0.15, 0.075, 16]} />
+            <meshStandardMaterial color="#59615b" roughness={0.78} />
+          </mesh>
+          <mesh position={[0, 1.25, 0]} castShadow>
+            <cylinderGeometry args={[0.105, 0.105, 0.07, 6]} />
+            <meshStandardMaterial color="#aab2ad" metalness={0.76} roughness={0.32} />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  );
+}
+
+function DroneModel({ drag, layerDrag, callbacks, layerCallbacks, onHarnessDragChange, onHarnessHoverChange }: { onHarnessDragChange: (id: HarnessId | null) => void; onHarnessHoverChange: (label: string | null) => void; drag: AssemblyDragState | null; layerDrag: LayerDragState | null; callbacks: AssemblyDragCallbacks; layerCallbacks: LayerDragCallbacks }) {
+  const assembly = useFreeAssemblyStore((state) => state.assembly);
+  const stackLayers = useFreeAssemblyStore((state) => state.stackLayers);
+  const selectedWireId = useFreeAssemblyStore((state) => state.selectedWireId);
+  const { poweredOn } = assembly;
+  const stackInstalled = isStackInstalled(assembly);
+  const esc = assembly.parts["stack.esc"];
+  const fc = assembly.parts["stack.fc"];
+  const movingPart = drag?.moved ? drag.id : null;
+  const stackDocked = [...stackLayers.upper, ...stackLayers.lower].every((value) => value === 0);
+  const wiringVisible = stackInstalled && stackDocked;
+  const wiringActive = wiringVisible && Boolean(selectedWireId && !assembly.solderedWires[selectedWireId]);
+  const selectPart = useFreeAssemblyStore((state) => state.selectPart);
+  const topPlateHidden = useFreeAssemblyStore((state) => state.topPlateHidden);
+  const partProps = { drag, callbacks, onSelect: selectPart };
+  const layerInteractionEnabled = ((esc.installed && esc.locked) || (fc.installed && fc.locked)) && !isStackSecured(assembly) && !drag;
+  const layerHandlers = (layer: StackLayer) => ({
+    onPointerOver: () => {
+      if (!layerInteractionEnabled) return;
+      layerCallbacks.onHover(layer);
+      if (!layerDrag) document.body.style.cursor = "grab";
+    },
+    onPointerOut: () => {
+      if (!layerDrag) {
+        layerCallbacks.onHover(null);
+        document.body.style.cursor = "default";
+      }
+    },
+  });
+
+  return (
+    <group>
+      <LayerPointerPriority enabled={layerInteractionEnabled && !layerDrag} onBegin={layerCallbacks.onBegin} />
+      <AssemblyObject id="frame.bottom" {...partProps}><FrameBottom /></AssemblyObject>
+      {FRAME_ARM_IDS.map((id, index) => <AssemblyObject key={id} id={id} {...partProps}><FrameArm index={index} /></AssemblyObject>)}
+      <AssemblyObject id="frame.standoffs" {...partProps}><FrameStandoffs /></AssemblyObject>
+      <AssemblyObject id="frame.sides" {...partProps}><FrameSides /></AssemblyObject>
+      <AssemblyObject id="frame.top" {...partProps}>{!topPlateHidden && <FrameTop />}</AssemblyObject>
+      {MOTOR_PART_IDS.map((id, index) => <AssemblyObject key={id} id={id} {...partProps}><MotorUnit index={index} /></AssemblyObject>)}
+      <AssemblyObject id="stack.hardware" {...partProps}><StackHardware /></AssemblyObject>
+      <AssemblyObject id="stack.esc" yieldToComponents {...partProps}>
+        <FlightController
+          layers="esc"
+          paired={stackInstalled}
+          position={[0, 1.18, 0]}
+          scale={FREE_STACK_SCALE}
+          interactive={false}
+          upperOffset={stackLayers.upper}
+          lowerOffset={esc.installed ? stackLayers.lower : [0, 0, 0]}
+          lowerLayerDrag={layerInteractionEnabled ? layerHandlers("lower") : undefined}
+        />
+      </AssemblyObject>
+      <AssemblyObject id="stack.fc" yieldToComponents {...partProps}>
+        <FlightController
+          layers="fc"
+          position={[0, 1.18, 0]}
+          scale={FREE_STACK_SCALE}
+          interactive={false}
+          upperOffset={fc.installed ? stackLayers.upper : [0, 0, 0]}
+          lowerOffset={stackLayers.lower}
+          componentsDisabled={wiringActive}
+          layerDrag={layerInteractionEnabled ? layerHandlers("upper") : undefined}
+        />
+        {fc.fastenersInstalled && <StackFasteners />}
+      </AssemblyObject>
+      <AssemblyObject id="camera" {...partProps}><CameraModule powered={poweredOn} /></AssemblyObject>
+      <AssemblyObject id="vtx" {...partProps}><VtxModule powered={poweredOn} /></AssemblyObject>
+      <AssemblyObject id="receiver" {...partProps}><ReceiverModule powered={poweredOn} /></AssemblyObject>
+      <AssemblyObject id="capacitor" {...partProps}><CapacitorModule /></AssemblyObject>
+      <AssemblyObject id="battery" {...partProps}><BatteryPack connected={poweredOn} /></AssemblyObject>
+      {PROPELLER_PART_IDS.map((id) => <AssemblyObject key={id} id={id} {...partProps}><PropellerUnit id={id} /></AssemblyObject>)}
+
+      {wiringVisible && !movingPart && <DroneWiring />}
+      {wiringVisible && !movingPart && <WiringTargets />}
+      {wiringVisible && !movingPart && <HarnessTies />}
+      {wiringVisible && !movingPart && <ActiveHarnessRoutes onDraggingChange={onHarnessDragChange} onHoverChange={onHarnessHoverChange} />}
+      {esc.installed && <Xt60Plug />}
+      {movingPart && !isPropellerPartId(movingPart) && <AssemblyDropTarget id={movingPart} />}
+      {movingPart && isPropellerPartId(movingPart) && <PropellerMounts />}
+    </group>
+  );
+}
+
+export function FreeDroneScene({ camera }: { camera: CameraPreset }) {
+  const [ready, setReady] = useState(false);
+  const [layerDrag, setLayerDrag] = useState<LayerDragState | null>(null);
+  const [hoveredLayer, setHoveredLayer] = useState<StackLayer | null>(null);
+  const [harnessDrag, setHarnessDrag] = useState<HarnessId | null>(null);
+  const [harnessHover, setHarnessHover] = useState<string | null>(null);
+  const topPlateInstalled = useFreeAssemblyStore((state) => state.assembly.parts["frame.top"].installed);
+  const topPlateHidden = useFreeAssemblyStore((state) => state.topPlateHidden);
+  const toggleTopPlateHidden = useFreeAssemblyStore((state) => state.toggleTopPlateHidden);
+  const layerDragRef = useRef<LayerDragState | null>(null);
+  const assembly = useFreeAssemblyStore((state) => state.assembly);
+  const assemblyFeedback = useFreeAssemblyStore((state) => state.assemblyFeedback);
+  const stackLayers = useFreeAssemblyStore((state) => state.stackLayers);
+  const dropPart = useFreeAssemblyStore((state) => state.dropPart);
+  const setStackLayerPosition = useFreeAssemblyStore((state) => state.setStackLayerPosition);
+  const selectPart = useFreeAssemblyStore((state) => state.selectPart);
+  const { drag, dragRef, callbacks } = useAssemblyDrag(dropPart, selectPart);
+  const cancelDrag = callbacks.onCancel;
+  const installedCount = DRONE_PART_IDS.filter((id) => assembly.parts[id].installed).length;
+
+  const updateLayerDrag = useCallback((next: LayerDragState | null) => {
+    layerDragRef.current = next;
+    setLayerDrag(next);
+  }, []);
+  const beginLayerDrag = useCallback((layer: StackLayer, pointer: { x: number; z: number }, planeY: number) => {
+    const startPosition = useFreeAssemblyStore.getState().stackLayers[layer];
+    updateLayerDrag({
+      layer,
+      startPosition,
+      offsetX: startPosition[0] - pointer.x / FREE_STACK_SCALE,
+      offsetZ: startPosition[2] - pointer.z / FREE_STACK_SCALE,
+      planeY,
+    });
+    document.body.style.cursor = "grabbing";
+  }, [updateLayerDrag]);
+  const moveLayerDrag = useCallback((point: { x: number; z: number }) => {
+    const current = layerDragRef.current;
+    if (!current) return;
+    setStackLayerPosition(current.layer, [
+      MathUtils.clamp(point.x / FREE_STACK_SCALE + current.offsetX, -ASSEMBLY_TABLE_BOUNDS.x / FREE_STACK_SCALE, ASSEMBLY_TABLE_BOUNDS.x / FREE_STACK_SCALE),
+      current.startPosition[1],
+      MathUtils.clamp(point.z / FREE_STACK_SCALE + current.offsetZ, -ASSEMBLY_TABLE_BOUNDS.z / FREE_STACK_SCALE, ASSEMBLY_TABLE_BOUNDS.z / FREE_STACK_SCALE),
+    ]);
+  }, [setStackLayerPosition]);
+  const endLayerDrag = useCallback(() => {
+    const current = layerDragRef.current;
+    if (!current) return;
+    const position = useFreeAssemblyStore.getState().stackLayers[current.layer];
+    if (Math.hypot(position[0], position[2]) < 0.32 && Math.abs(position[1]) < 0.12) {
+      setStackLayerPosition(current.layer, [0, 0, 0]);
+    }
+    updateLayerDrag(null);
+    document.body.style.cursor = "default";
+  }, [setStackLayerPosition, updateLayerDrag]);
+  const cancelLayerDrag = useCallback(() => {
+    const current = layerDragRef.current;
+    if (current) setStackLayerPosition(current.layer, current.startPosition);
+    updateLayerDrag(null);
+    document.body.style.cursor = "default";
+  }, [setStackLayerPosition, updateLayerDrag]);
+  const cancelInteractions = useCallback(() => {
+    cancelDrag();
+    cancelLayerDrag();
+  }, [cancelDrag, cancelLayerDrag]);
+
+  useEffect(() => {
+    const keyDown = (event: KeyboardEvent) => { if (event.key === "Escape") cancelInteractions(); };
+    window.addEventListener("keydown", keyDown);
+    window.addEventListener("blur", cancelInteractions);
+    return () => {
+      window.removeEventListener("keydown", keyDown);
+      window.removeEventListener("blur", cancelInteractions);
+    };
+  }, [cancelInteractions]);
+
+  const layerCallbacks: LayerDragCallbacks = {
+    onBegin: beginLayerDrag,
+    onMove: moveLayerDrag,
+    onEnd: endLayerDrag,
+    onCancel: cancelLayerDrag,
+    onHover: setHoveredLayer,
+  };
+
+  return (
+    <div
+      className="scene-shell free-drone-scene"
+      aria-label="Интерактивная 3D-сцена свободной сборки FPV-дрона"
+      data-dragging-part={drag?.id ?? ""}
+      data-drag-x={drag?.position[0] ?? ""}
+      data-drag-z={drag?.position[2] ?? ""}
+      data-drag-offset-x={drag?.offsetX ?? ""}
+      data-drag-offset-z={drag?.offsetZ ?? ""}
+      data-dragging-layer={layerDrag?.layer ?? ""}
+      data-dragging-harness={harnessDrag ?? ""}
+      data-top-plate-hidden={topPlateHidden}
+      data-layer-offset-x={layerDrag?.offsetX ?? ""}
+      data-layer-offset-z={layerDrag?.offsetZ ?? ""}
+      data-layer-plane-y={layerDrag?.planeY ?? ""}
+      data-stack-upper={stackLayers.upper.join(",")}
+      data-stack-lower={stackLayers.lower.join(",")}
+    >
+      <div className={ready ? "scene-poster ready" : "scene-poster"} aria-hidden="true">
+        <svg viewBox="0 0 800 480" role="presentation">
+          <path d="M180 130 610 350M610 130 180 350" stroke="#426255" strokeWidth="34" strokeLinecap="round" />
+          <path d="M310 205 480 205 510 285 280 285Z" fill="#173c32" stroke="#426255" strokeWidth="3" />
+          {[ [180,130], [610,130], [180,350], [610,350] ].map(([cx,cy]) => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="43" fill="#27322e" stroke="#91a49a" strokeWidth="8" />)}
+        </svg>
+        <span>Подготовка свободной сборки…</span>
+      </div>
+      <Canvas
+        shadows
+        dpr={[1, 1.5]}
+        camera={{ position: FREE_CAMERAS.ISO.position, fov: 43, near: 0.1, far: 80 }}
+        gl={{ antialias: true, powerPreference: "high-performance" }}
+        fallback={<div className="scene-fallback">3D недоступно. Для сборки со столом нужен WebGL.</div>}
+      >
+        <color attach="background" args={["#0e1514"]} />
+        <fog attach="fog" args={["#0e1514", 19, 34]} />
+        <ambientLight intensity={1.25} />
+        <directionalLight position={[5, 9, 6]} intensity={2.5} castShadow />
+        <directionalLight position={[-5, 4, -4]} intensity={0.8} color="#8fb9a8" />
+        <FreeCameraRig preset={camera} dragging={drag !== null || layerDrag !== null || hoveredLayer !== null || harnessDrag !== null} />
+        <ReadyFrame onReady={() => setReady(true)} />
+        <mesh receiveShadow position={[0, -0.18, 0]}><boxGeometry args={[17, 0.3, 14]} /><meshStandardMaterial color="#151d1c" roughness={0.86} /></mesh>
+        <gridHelper args={[17, 34, "#31433d", "#202c28"]} position={[0, -0.02, 0]} />
+        <DroneModel drag={drag} layerDrag={layerDrag} callbacks={callbacks} layerCallbacks={layerCallbacks} onHarnessDragChange={setHarnessDrag} onHarnessHoverChange={setHarnessHover} />
+        <AssemblyDragEvents active={drag !== null} dragRef={dragRef} callbacks={callbacks} />
+        <LayerDragEvents active={layerDrag !== null} dragRef={layerDragRef} callbacks={layerCallbacks} />
+      </Canvas>
+      <ComponentPanel />
+      <PartOperationCard />
+      {topPlateInstalled && (
+        <button type="button" className="scene-plate-toggle" onClick={toggleTopPlateHidden} aria-pressed={topPlateHidden}>
+          {topPlateHidden ? <Eye size={15} /> : <EyeOff size={15} />}
+          {topPlateHidden ? "Показать верхнюю пластину" : "Скрыть верхнюю пластину"}
+        </button>
+      )}
+      {assemblyFeedback && (
+        <p
+          key={assemblyFeedback.text}
+          className={`assembly-feedback ${assemblyFeedback.type}`}
+          role={assemblyFeedback.type === "error" ? "alert" : "status"}
+          aria-atomic="true"
+        >
+          {assemblyFeedback.text}
+        </p>
+      )}
+      <div className="scene-readout" aria-live="polite">
+        <span className="readout-dot" />
+        СВОБОДНАЯ СБОРКА · {installedCount}/{DRONE_PART_IDS.length} · {assembly.poweredOn ? "POWER ON" : "POWER OFF"}
+      </div>
+      <div className="scene-help" aria-live="polite">
+        {drag?.moved
+          ? `Перенесите «${DRONE_PART_LABELS[drag.id]}» на подсвеченное место · Esc — отмена`
+          : layerDrag
+            ? `${layerDrag.layer === "upper" ? "Верхняя плата FC" : "Нижняя плата ESC"} · свободно двигайте по столу · Esc — отмена`
+            : harnessDrag
+              ? "Перенесите точку жгута на номер маршрута · отпустите мимо номеров, чтобы снять жгут с маршрута"
+              : harnessHover
+                ? harnessHover
+                : "Перетаскивайте детали на дрон · платы FC и ESC свободно перемещайте по столу · возле стыка они зафиксируются"}
+      </div>
+    </div>
+  );
+}
