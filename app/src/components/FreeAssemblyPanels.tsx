@@ -9,6 +9,7 @@ import {
   Fan,
   Grip,
   Cpu,
+  Lightbulb,
   Lock,
   LockOpen,
   Nut,
@@ -37,6 +38,7 @@ import {
   getMissingDroneWires,
   getMissingRoutedWires,
   getPowerSafetyBlockReason,
+  getRecommendedStep,
   isDroneFlightReady,
   isDroneRoutingComplete,
   isDroneWiringComplete,
@@ -49,7 +51,7 @@ import {
 } from "../../../features/free-assembly/free-assembly.js";
 import { getEquipmentOption } from "../config/drone-equipment";
 import { getFlightStack } from "../config/flight-stacks";
-import { useFreeAssemblyStore } from "../store/free-assembly-store";
+import { getOperationContext, useFreeAssemblyStore } from "../store/free-assembly-store";
 import { useLessonStore } from "../store/lesson-store";
 
 const PART_CONTENT: Record<DronePartId, { label: string; description: string; icon: ComponentType<{ size?: number }> }> = {
@@ -105,6 +107,9 @@ export function FreePartsPanel() {
   const stack = getFlightStack(selectedStackId);
   const installedCount = DRONE_PART_IDS.filter((id) => assembly.parts[id].installed).length;
   const [expanded, setExpanded] = useState(true);
+  const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
+  const stackLayers = useFreeAssemblyStore((state) => state.stackLayers);
+  const nextStep = getRecommendedStep(assembly, getOperationContext(stackLayers));
 
   return (
     <section className={expanded ? "panel free-parts-panel expanded" : "panel free-parts-panel"} aria-labelledby="free-parts-title">
@@ -123,14 +128,37 @@ export function FreePartsPanel() {
           </button>
         </h2>
       </div>
+      <p className="next-step" aria-live="polite">
+        <Lightbulb size={14} aria-hidden="true" />
+        <span><strong>Следующий рекомендуемый шаг:</strong> {nextStep}.</span>
+      </p>
       {expanded && (
         <div id="free-parts-content" className="free-parts-content">
           <p className="free-panel-intro">Перетаскивайте отдельные детали на 3D-стол. Нажмите на деталь, чтобы открыть её операции. Замок защищает установленный узел от случайного снятия.</p>
           <div className="assembly-part-list" role="list" aria-label="Состояние узлов свободной сборки">
-            {PART_GROUPS.map((group) => (
-              <section className="assembly-part-group" key={group.label} aria-label={group.label}>
-                <h3>{group.label}</h3>
-                {group.ids.map((id) => {
+            {PART_GROUPS.map((group) => {
+              const groupInstalled = group.ids.filter((id) => assembly.parts[id].installed).length;
+              const groupOpen = !collapsedGroups.includes(group.label);
+              return (
+              <section
+                className={groupInstalled === group.ids.length ? "assembly-part-group complete" : "assembly-part-group"}
+                key={group.label}
+                aria-label={group.label}
+                data-installed-count={groupInstalled}
+              >
+                <h3>
+                  <button
+                    type="button"
+                    className="assembly-group-toggle"
+                    aria-expanded={groupOpen}
+                    onClick={() => setCollapsedGroups((labels) => groupOpen ? [...labels, group.label] : labels.filter((label) => label !== group.label))}
+                  >
+                    <span>{group.label}</span>
+                    <span className="assembly-group-count">{groupInstalled} / {group.ids.length}</span>
+                    <ChevronDown size={14} aria-hidden="true" />
+                  </button>
+                </h3>
+                {groupOpen && group.ids.map((id) => {
                   const content = PART_CONTENT[id];
                   const Icon = content.icon;
                   const { installed, locked, orientation, fastenersInstalled, screwLength, mountId } = assembly.parts[id];
@@ -195,7 +223,8 @@ export function FreePartsPanel() {
                   );
                 })}
               </section>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

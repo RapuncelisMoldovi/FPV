@@ -56,6 +56,7 @@ import {
   setBatteryStrapped,
   tuckBalanceLead,
   getPowerSafetyBlockReason,
+  getRecommendedStep,
   setDronePartInstalled,
   setDronePartLocked,
   setHarnessRoute,
@@ -710,6 +711,58 @@ describe("free drone assembly", () => {
     state = completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity");
     expect(state.polarityChecked).toBe(false);
     expect(canPowerDrone(state)).toBe(false);
+  });
+
+  it("recommends the next step through the whole build without enforcing it", () => {
+    let state = createFreeAssemblyState();
+    expect(getRecommendedStep(state)).toBe("установить «Нижняя пластина»");
+    state = setDronePartInstalled(state, "frame.bottom", true);
+    expect(getRecommendedStep(state)).toBe("установить «Луч 1»");
+    state = setDronePartInstalled(state, "frame.arm.0", true);
+    expect(getRecommendedStep(state)).toBe("установить крепёж луча — «Луч 1»");
+    state = setArmFasteners(state, "frame.arm.0", true);
+    expect(getRecommendedStep(state)).toBe("развернуть луч на 180° — «Луч 2»");
+    // The advice is not a gate: an unrelated part still installs out of order.
+    expect(setDronePartInstalled(state, "receiver", true).parts.receiver.installed).toBe(true);
+
+    state = (["frame.arm.1", "frame.arm.2", "frame.arm.3"] as const).reduce(installPart, state);
+    expect(getRecommendedStep(state)).toBe("развернуть мотор на 180° — «Мотор 1»");
+    state = setDronePartInstalled(rotateDronePart(state, "motor.0"), "motor.0", true);
+    expect(getRecommendedStep(state)).toBe("выбрать длину винтов — «Мотор 1»");
+    state = setMotorScrewLength(state, "motor.0", "m3x10");
+    expect(getRecommendedStep(state)).toBe("нанести фиксатор резьбы — «Мотор 1»");
+    state = setMotorFasteners(applyMotorThreadlocker(state, "motor.0"), "motor.0", true);
+    expect(getRecommendedStep(state)).toBe("снять крепёж мотора — «Мотор 1»");
+  });
+
+  it("recommends wiring, closing, the power test and propellers once the parts are in", () => {
+    const internal = DRONE_PART_IDS.filter((id) => id !== "frame.top" && id !== "battery" && !isPropellerPartId(id)).reduce(installPart, createFreeAssemblyState());
+    let state = internal;
+    expect(getRecommendedStep(state)).toBe("установить крепёж стека — «Полётный контроллер»");
+    expect(getRecommendedStep(state, { stackDocked: false })).toBe("установить крепёж стека — «Полётный контроллер»");
+    state = setStackFasteners(state, true);
+    expect(getRecommendedStep(state)).toContain("припаять провода");
+    state = DRONE_WIRE_IDS.reduce((next, id) => solderDroneWire(next, id), state);
+    expect(getRecommendedStep(state)).toContain("XT60");
+    state = withAllWires(state);
+    expect(getRecommendedStep(state)).toBe("установить «Верхняя пластина»");
+    state = setHarnessTied(state, "vtx", false);
+    expect(getRecommendedStep(state)).toBe("уложить и закрепить стяжкой — жгут видеопередатчика");
+
+    state = withAllParts();
+    expect(getRecommendedStep(state)).toBe("отметить проверку «Полярность и питание»");
+    state = completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity");
+    expect(getRecommendedStep(state)).toBe("подключить аккумулятор для пробного включения");
+    state = toggleDronePower(state);
+    expect(getRecommendedStep(state)).toContain("отключить аккумулятор");
+    state = toggleDronePower(state);
+    expect(getRecommendedStep(state)).toBe("установить «Пропеллер 1»");
+    state = setDronePartInstalled(state, "propeller.0", true);
+    expect(getRecommendedStep(state)).toBe("затянуть гайку — «Пропеллер 1»");
+    state = withPropellers(state);
+    expect(getRecommendedStep(state)).toContain("осталось 4");
+    for (const id of FLIGHT_CHECK_IDS) state = toggleDroneFlightCheck(state, id);
+    expect(getRecommendedStep(state)).toContain("сборка завершена");
   });
 
   it("does not run checks without a stack", () => {

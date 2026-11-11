@@ -1142,3 +1142,56 @@ export function toggleDroneFlightCheck(state: FreeAssemblyState, check: FlightCh
 export function isDroneFlightReady(state: FreeAssemblyState): boolean {
   return canUseFlightChecklist(state) && FLIGHT_CHECK_IDS.every((id) => state.flightChecks[id]);
 }
+
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+
+/** Parts in the order a build usually goes, up to the point where wiring starts. */
+const RECOMMENDED_PART_ORDER: DronePartId[] = [
+  "frame.bottom",
+  ...FRAME_ARM_IDS,
+  ...MOTOR_PART_IDS,
+  ...STACK_PART_IDS,
+  "frame.standoffs",
+  "frame.sides",
+  "camera",
+  "vtx",
+  "receiver",
+  "capacitor",
+];
+
+/**
+ * One suggested next action for the free build. It only advises: nothing but physical
+ * dependencies is enforced, so the user may ignore it and work in another order.
+ */
+export function getRecommendedStep(state: FreeAssemblyState, context: PartOperationContext = DEFAULT_OPERATION_CONTEXT): string {
+  const partStep = (id: DronePartId): string | null => {
+    const part = state.parts[id];
+    const label = DRONE_PART_LABELS[id];
+    const operation = getPartOperation(state, id, context);
+    if (!part.installed) return operation.pending && operation.action ? `${lowerFirst(operation.action.label)} — «${label}»` : `установить «${label}»`;
+    if (!operation.pending) return null;
+    return operation.action ? `${lowerFirst(operation.action.label)} — «${label}»` : `выбрать длину винтов — «${label}»`;
+  };
+  const firstStep = (ids: readonly DronePartId[]) => ids.map(partStep).find((step) => step !== null) ?? null;
+
+  if (state.poweredOn) return "отключить аккумулятор после пробного включения";
+  const buildStep = firstStep(RECOMMENDED_PART_ORDER);
+  if (buildStep) return buildStep;
+  const missingWires = getMissingDroneWires(state).length;
+  if (missingWires > 0) return `припаять провода в панели «Подключение проводов» — осталось ${missingWires}`;
+  if (!state.xt60.insulated) return "собрать разъём XT60: термоусадка, пайка, изоляция контактов";
+  if (!state.capacitorInsulated) return "изолировать выводы конденсатора";
+  const looseHarness = HARNESS_IDS.find((id) => !state.harnesses[id].tied);
+  if (looseHarness) return `уложить и закрепить стяжкой — ${lowerFirst(HARNESS_LABELS[looseHarness])}`;
+  const closingStep = firstStep(["frame.top", "battery"]);
+  if (closingStep) return closingStep;
+  if (!state.powerTested) {
+    if (!state.polarityChecked) return "отметить проверку «Полярность и питание»";
+    if (!state.continuityChecked) return "отметить проверку «КЗ и первое включение»";
+    return "подключить аккумулятор для пробного включения";
+  }
+  const propellerStep = firstStep(PROPELLER_PART_IDS);
+  if (propellerStep) return propellerStep;
+  const openChecks = FLIGHT_CHECK_IDS.filter((id) => !state.flightChecks[id]).length;
+  return openChecks > 0 ? `подтвердить пункты предполётного чек-листа — осталось ${openChecks}` : "сборка завершена: дрон готов к предполётной подготовке";
+}

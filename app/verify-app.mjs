@@ -86,6 +86,14 @@ try {
   check("Parts accordion collapses", await partsAccordionToggle.getAttribute("aria-expanded") === "false" && await page.locator(".assembly-part-list").count() === 0);
   await partsAccordionToggle.click();
   check("Parts accordion expands", await partsAccordionToggle.getAttribute("aria-expanded") === "true" && await page.locator(".assembly-part").count() === 24);
+  const partGroup = (label) => page.locator(`.assembly-part-group[aria-label="${label}"]`);
+  const nextStep = async () => (await page.locator(".next-step").textContent()) ?? "";
+  check("Next recommended step starts with the bottom plate", (await nextStep()).includes("Следующий рекомендуемый шаг") && (await nextStep()).includes("Нижняя пластина"));
+  check("Part groups show their own counters", (await partGroup("Рама").locator(".assembly-group-count").textContent())?.trim() === "0 / 8" && (await partGroup("Пропеллеры").locator(".assembly-group-count").textContent())?.trim() === "0 / 4" && await page.locator(".assembly-part-group").count() === 6);
+  await partGroup("Моторы").getByRole("button", { name: /Моторы/ }).click();
+  check("A part group collapses on its own", await page.locator('.assembly-part[data-part-id="motor.0"]').count() === 0 && await page.locator('.assembly-part[data-part-id="frame.bottom"]').count() === 1 && await partGroup("Моторы").getByRole("button", { name: /Моторы/ }).getAttribute("aria-expanded") === "false");
+  await partGroup("Моторы").getByRole("button", { name: /Моторы/ }).click();
+  check("A collapsed part group expands again", await page.locator('.assembly-part[data-part-id="motor.0"]').count() === 1);
   check("Battery is blocked on empty drone", await page.getByRole("button", { name: "Подключить аккумулятор" }).isDisabled());
   await page.screenshot({ path: path.join(artifacts, "20-free-empty.png"), fullPage: true });
 
@@ -358,6 +366,8 @@ try {
   check("Side plates need the standoffs", (await assemblyError()).includes("Стойки рамы"));
   await dragFreePart("frame.standoffs");
   await page.screenshot({ path: path.join(artifacts, "13-frame-partial.png"), fullPage: true });
+  check("Frame group counts its installed parts", (await partGroup("Рама").locator(".assembly-group-count").textContent())?.trim() === "6 / 8" && await partGroup("Рама").getAttribute("data-installed-count") === "6");
+  check("Next recommended step moves on to the motors", (await nextStep()).includes("Мотор 1"));
   check("Two motors start with their wires pointing outwards", await partState("motor.0").getAttribute("data-orientation") === "180" && await partState("motor.3").getAttribute("data-orientation") === "180");
   await dragFreePart("motor.0", true, false, false);
   check("Motor with outward wires is rejected and offers rotation", (await assemblyError()).includes("проводами наружу") && await partCard.getAttribute("data-part-id") === "motor.0" && await partCard.getAttribute("data-operation") === "rotate");
@@ -695,6 +705,7 @@ try {
     await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
   }
   check("All four flight checks unlock readiness", await page.locator(".preflight-panel").getAttribute("data-flight-ready") === "true" && await page.locator(".preflight-panel").getAttribute("data-flight-check-count") === "4");
+  check("Next recommended step reports the finished build", (await nextStep()).includes("сборка завершена") && await page.locator(".assembly-part-group.complete").count() === 6);
   await page.getByRole("button", { name: /^Зона запуска/ }).click();
   check("Cancelling one flight check revokes readiness", await page.locator(".preflight-panel").getAttribute("data-flight-ready") === "false" && await page.locator(".preflight-panel").getAttribute("data-flight-check-count") === "3");
   await page.getByRole("button", { name: /^Зона запуска/ }).click();

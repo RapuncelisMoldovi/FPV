@@ -614,6 +614,43 @@ kbd {
 .free-parts-toggle .mono-label { font-size: 10px; }
 .free-parts-toggle > svg { color: var(--text-secondary); transition: transform 160ms ease-out; }
 .free-parts-panel:not(.expanded) .free-parts-toggle > svg { transform: rotate(-90deg); }
+.next-step {
+  margin: 0 12px 10px;
+  padding: 9px 10px;
+  display: flex;
+  gap: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--surface-active);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.next-step svg { flex-shrink: 0; margin-top: 2px; color: var(--accent); }
+.next-step strong { color: var(--text-primary); font-weight: 600; }
+.assembly-group-toggle {
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 2px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 14px;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  text-transform: inherit;
+  cursor: pointer;
+}
+.assembly-group-toggle:hover { color: var(--text-secondary); }
+.assembly-group-toggle > svg { transition: transform 160ms ease-out; }
+.assembly-group-toggle[aria-expanded="false"] > svg { transform: rotate(-90deg); }
+.assembly-group-count { font: 500 10px "JetBrains Mono", monospace; letter-spacing: 0.04em; }
+.assembly-part-group.complete .assembly-group-count { color: var(--accent); }
 .free-parts-content { padding: 0 12px 12px; }
 .free-panel-intro { margin: 0 0 9px; color: var(--text-secondary); font-size: 10px; line-height: 1.45; }
 .assembly-feedback {
