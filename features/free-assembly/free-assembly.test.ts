@@ -56,6 +56,11 @@ import {
   setBatteryStrapped,
   tuckBalanceLead,
   getPowerSafetyBlockReason,
+  getBuildStages,
+  getCurrentBuildStage,
+  getPartInstallOptions,
+  getPartStatus,
+  getRecommendedAction,
   getRecommendedStep,
   setDronePartInstalled,
   setDronePartLocked,
@@ -763,6 +768,59 @@ describe("free drone assembly", () => {
     expect(getRecommendedStep(state)).toContain("осталось 4");
     for (const id of FLIGHT_CHECK_IDS) state = toggleDroneFlightCheck(state, id);
     expect(getRecommendedStep(state)).toContain("сборка завершена");
+  });
+
+  it("points the recommended action at the part, panel or harness it concerns", () => {
+    let state = createFreeAssemblyState();
+    expect(getRecommendedAction(state).target).toEqual({ kind: "part", partId: "frame.bottom" });
+    const internal = DRONE_PART_IDS.filter((id) => id !== "frame.top" && id !== "battery" && !isPropellerPartId(id)).reduce(installPart, state);
+    state = setStackFasteners(internal, true);
+    expect(getRecommendedAction(state).target).toEqual({ kind: "wiring" });
+    state = setHarnessTied(withAllWires(state), "camera", false);
+    expect(getRecommendedAction(state).target).toEqual({ kind: "harness", harnessId: "camera" });
+    state = withAllParts();
+    expect(getRecommendedAction(state).target).toEqual({ kind: "launch" });
+    expect(getRecommendedAction(state).text).toBe(getRecommendedStep(state));
+  });
+
+  it("gives every part a glanceable status and a way to install it without dragging", () => {
+    let state = setDronePartInstalled(createFreeAssemblyState(), "frame.bottom", true);
+    expect(getPartStatus(state, "frame.bottom")).toBe("done");
+    expect(getPartStatus(state, "frame.arm.0")).toBe("table");
+    expect(getPartInstallOptions(state, "frame.arm.0")).toEqual([{ label: "Установить на дрон" }]);
+    state = setDronePartInstalled(state, "frame.arm.0", true);
+    expect(getPartStatus(state, "frame.arm.0")).toBe("action");
+    expect(getPartInstallOptions(state, "frame.arm.0")).toEqual([]);
+
+    state = setDronePartInstalled(readyForPropellers(), "propeller.0", true, "motor.3");
+    expect(getPartInstallOptions(state, "propeller.1").map((option) => option.mountId)).toEqual(["motor.0", "motor.1", "motor.2"]);
+  });
+
+  it("tracks the build as eight stages and names the current one", () => {
+    let state = createFreeAssemblyState();
+    let stages = getBuildStages(state);
+    expect(stages.map((stage) => stage.id)).toEqual(["frame", "motors", "electronics", "wiring", "harness", "closing", "power", "propellers"]);
+    expect(stages.every((stage) => stage.done === 0 && !stage.complete)).toBe(true);
+    expect(getCurrentBuildStage(stages)).toBe("frame");
+
+    state = (["frame.bottom", "frame.arm.0"] as const).reduce(installPart, state);
+    state = setDronePartInstalled(state, "frame.arm.3", true);
+    stages = getBuildStages(state);
+    expect(stages[0]).toMatchObject({ done: 2, total: 7, complete: false });
+
+    state = withAllParts();
+    stages = getBuildStages(state);
+    expect(stages.slice(0, 6).every((stage) => stage.complete)).toBe(true);
+    expect(stages[6]).toMatchObject({ id: "power", done: 3, total: 4, complete: false });
+    expect(getCurrentBuildStage(stages)).toBe("power");
+
+    state = desolderXt60(state);
+    expect(getBuildStages(state)[3]).toMatchObject({ done: 27, total: 27, complete: false });
+
+    state = withPropellers(readyForPropellers());
+    stages = getBuildStages(state);
+    expect(stages.every((stage) => stage.complete)).toBe(true);
+    expect(getCurrentBuildStage(stages)).toBeNull();
   });
 
   it("does not run checks without a stack", () => {

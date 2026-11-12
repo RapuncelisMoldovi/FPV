@@ -14,6 +14,7 @@ import {
   getDronePartRemovalBlockReason,
   getDefaultPropellerMount,
   getPartOperation,
+  getRecommendedAction,
   getHarnessBlockReason,
   getHarnessRoute,
   getHarnessTieBlockReason,
@@ -67,6 +68,17 @@ export interface StackLayerOffsets {
   upper: Point3;
   lower: Point3;
 }
+export const PANEL_SECTIONS = ["parts", "wiring", "harness", "launch"] as const;
+export type PanelSection = (typeof PANEL_SECTIONS)[number];
+
+/** Reason a part was refused, kept for its card after the transient message is gone. */
+export interface PartRejection {
+  partId: DronePartId;
+  text: string;
+  /** Assembly the part was refused in; once it changes the reason is out of date. */
+  assembly: FreeAssemblyState;
+}
+
 export interface WiringFeedback {
   type: "error" | "success";
   text: string;
@@ -118,6 +130,16 @@ interface FreeAssemblyStore {
   /** Part whose context card is open in the scene. */
   activePartId: DronePartId | null;
   selectPart: (id: DronePartId | null) => void;
+  partRejection: PartRejection | null;
+  dismissAssemblyFeedback: () => void;
+  /** Section of the side panel that is shown; the others stay mounted but hidden. */
+  activeSection: PanelSection;
+  setActiveSection: (section: PanelSection) => void;
+  /** Part under the pointer or keyboard focus, in the scene or in the parts list. */
+  hoveredPartId: DronePartId | null;
+  hoverPart: (id: DronePartId | null) => void;
+  /** Leads to the recommended step: selects its part or opens the panel section it happens in. */
+  showRecommendedStep: () => void;
   runPartOperation: (id: DronePartId) => void;
   choosePartOption: (id: DronePartId, optionId: string) => void;
   /** Ends a drag: installs on the part's own mount, otherwise returns it to the table. */
@@ -168,7 +190,21 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((set, get) => ({
   activeHarnessId: null,
   harnessFeedback: null,
   topPlateHidden: false,
-  selectPart: (id) => set({ activePartId: id }),
+  selectPart: (id) => set({ activePartId: id, partRejection: null }),
+  partRejection: null,
+  dismissAssemblyFeedback: () => { if (get().assemblyFeedback) set({ assemblyFeedback: null }); },
+  activeSection: "parts",
+  setActiveSection: (section) => set({ activeSection: section }),
+  hoveredPartId: null,
+  hoverPart: (id) => { if (get().hoveredPartId !== id) set({ hoveredPartId: id }); },
+  showRecommendedStep: () => {
+    const state = get();
+    const { target } = getRecommendedAction(state.assembly, getOperationContext(state.stackLayers));
+    if (!target) return;
+    if (target.kind === "part") set({ activeSection: "parts", activePartId: target.partId, partRejection: null });
+    else if (target.kind === "harness") set({ activeSection: "harness", activeHarnessId: target.harnessId, harnessFeedback: null });
+    else set({ activeSection: target.kind });
+  },
   runPartOperation: (id) => {
     const state = get();
     const context = getOperationContext(state.stackLayers);
@@ -182,6 +218,7 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((set, get) => ({
     const next = getPartOperation(assembly, id, context);
     set({
       assembly,
+      partRejection: null,
       activePartId: next.pending ? id : null,
       assemblyFeedback: operation.action.kind === "fasten" && next.pending && next.blockReason
         ? { type: "error", text: next.blockReason }
@@ -221,6 +258,9 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((set, get) => ({
     wiringFeedback: null,
     assemblyFeedback: null,
     activePartId: null,
+    partRejection: null,
+    activeSection: "parts",
+    hoveredPartId: null,
     activeHarnessId: null,
     harnessFeedback: null,
     topPlateHidden: false,
@@ -235,9 +275,11 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((set, get) => ({
     if (blockReason) {
       // A rejected part must not take the card away from a part that still waits for its own operation.
       const cardBusy = state.activePartId !== null && getPartOperation(state.assembly, state.activePartId).pending;
+      // Otherwise the refused part gets the card, so the reason stays readable after the message fades.
       set({
         assemblyFeedback: { type: "error", text: blockReason },
-        activePartId: !cardBusy && getPartOperation(state.assembly, id).pending ? id : state.activePartId,
+        activePartId: cardBusy ? state.activePartId : id,
+        partRejection: { partId: id, text: blockReason, assembly: state.assembly },
       });
       return;
     }
@@ -249,6 +291,7 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((set, get) => ({
     set({
       assembly,
       activePartId: getPartOperation(assembly, id).pending ? id : state.activePartId,
+      partRejection: assembly === state.assembly ? state.partRejection : null,
       selectedWireId,
       pendingTarget: selectionCleared ? null : state.pendingTarget,
       stackLayers: installed ? state.stackLayers : {
@@ -440,6 +483,9 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((set, get) => ({
     wiringFeedback: null,
     assemblyFeedback: null,
     activePartId: null,
+    partRejection: null,
+    activeSection: "parts",
+    hoveredPartId: null,
     activeHarnessId: null,
     harnessFeedback: null,
     topPlateHidden: false,

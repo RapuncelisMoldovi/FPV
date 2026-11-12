@@ -78,7 +78,7 @@ const armLayout = (index: number, table: AssemblyPoint3): DronePartLayout => {
   return {
     target: [x / 2, 0, z / 2],
     table,
-    tableScale: 0.38,
+    tableScale: 0.55,
     snapRadius: 1.25,
     ghostCenter: [x / 2, 0.5, z / 2],
     ghostSize: [1.05, 0.7, 4.65],
@@ -113,20 +113,23 @@ const propellerLayout = (index: number, table: AssemblyPoint3): DronePartLayout 
   };
 };
 
-/** Shared world-space layout for real drag-and-drop assembly and browser verification. */
+/**
+ * Shared world-space layout for real drag-and-drop assembly and browser verification.
+ * Table heights put the lowest point of each scaled model just above the table top (y = -0.03).
+ */
 export const DRONE_PART_LAYOUT: Record<DronePartId, DronePartLayout> = {
-  "frame.bottom": { target: [0, 0, 0], table: [-4.65, -0.25, 0], tableScale: 0.58, snapRadius: 1.9, ghostCenter: [0, 0.42, 0], ghostSize: [3.95, 0.5, 2.9] },
-  "frame.arm.0": armLayout(0, [-5.55, -0.24, -3.6]),
-  "frame.arm.1": armLayout(1, [-3.55, -0.24, -3.75]),
-  "frame.arm.2": armLayout(2, [-5.55, -0.24, 3.45]),
-  "frame.arm.3": armLayout(3, [-3.55, -0.24, 3.65]),
+  "frame.bottom": { target: [0, 0, 0], table: [-4.65, -0.22, 0], tableScale: 0.58, snapRadius: 1.9, ghostCenter: [0, 0.42, 0], ghostSize: [3.95, 0.5, 2.9] },
+  "frame.arm.0": armLayout(0, [-5.55, -0.2, -3.6]),
+  "frame.arm.1": armLayout(1, [-3.55, -0.2, -3.75]),
+  "frame.arm.2": armLayout(2, [-5.55, -0.2, 3.45]),
+  "frame.arm.3": armLayout(3, [-3.55, -0.2, 3.65]),
   "frame.standoffs": { target: [0, 0, 0], table: [-1.45, -0.17, -4.55], tableScale: 0.38, snapRadius: 1.55, ghostCenter: [0, 1.15, 0], ghostSize: [3.05, 1.75, 2.2] },
   "frame.sides": { target: [0, 0, 0], table: [2.75, -0.36, -4.3], tableScale: 0.5, snapRadius: 1.45, ghostCenter: [0, 1.05, -0.92], ghostSize: [3.3, 0.9, 0.9] },
-  "frame.top": { target: [0, 0, 0], table: [0.45, -0.69, -4.6], tableScale: 0.55, snapRadius: 1.55, ghostCenter: [0, 1.88, 0], ghostSize: [3.25, 0.45, 2.55] },
-  "motor.0": motorLayout(0, [6.05, -0.08, -3.65]),
-  "motor.1": motorLayout(1, [4.4, -0.08, -4.25]),
-  "motor.2": motorLayout(2, [6.05, -0.08, 3.65]),
-  "motor.3": motorLayout(3, [4.4, -0.08, 4.25]),
+  "frame.top": { target: [0, 0, 0], table: [0.45, -1.03, -4.6], tableScale: 0.55, snapRadius: 1.55, ghostCenter: [0, 1.88, 0], ghostSize: [3.25, 0.45, 2.55] },
+  "motor.0": motorLayout(0, [6.05, 0.04, -3.65]),
+  "motor.1": motorLayout(1, [4.4, 0.04, -4.25]),
+  "motor.2": motorLayout(2, [6.05, 0.04, 3.65]),
+  "motor.3": motorLayout(3, [4.4, 0.04, 4.25]),
   "stack.hardware": { target: [0, 0, 0], table: [6.4, -0.28, 2.35], tableScale: 0.5, snapRadius: 1.5, ghostCenter: [0, 0.85, 0], ghostSize: [2.7, 0.95, 2.7] },
   "stack.esc": { target: [0, 0, 0], table: [4.35, -0.36, -1.15], tableScale: 0.55, snapRadius: 1.8, ghostCenter: [0, 0.78, 0], ghostSize: [3.35, 0.7, 3.35] },
   "stack.fc": { target: [0, 0, 0], table: [6.35, -0.63, -1.6], tableScale: 0.55, snapRadius: 1.8, ghostCenter: [0, 1.32, 0], ghostSize: [3.2, 0.8, 3.2] },
@@ -1159,39 +1162,119 @@ const RECOMMENDED_PART_ORDER: DronePartId[] = [
   "capacitor",
 ];
 
+/** Where the recommended action happens, so the interface can lead the user there. */
+export type RecommendedTarget =
+  | { kind: "part"; partId: DronePartId }
+  | { kind: "wiring" }
+  | { kind: "harness"; harnessId: HarnessId }
+  | { kind: "launch" }
+  | null;
+
+export interface RecommendedAction {
+  text: string;
+  target: RecommendedTarget;
+}
+
 /**
  * One suggested next action for the free build. It only advises: nothing but physical
  * dependencies is enforced, so the user may ignore it and work in another order.
  */
-export function getRecommendedStep(state: FreeAssemblyState, context: PartOperationContext = DEFAULT_OPERATION_CONTEXT): string {
-  const partStep = (id: DronePartId): string | null => {
+export function getRecommendedAction(state: FreeAssemblyState, context: PartOperationContext = DEFAULT_OPERATION_CONTEXT): RecommendedAction {
+  const partStep = (id: DronePartId): RecommendedAction | null => {
     const part = state.parts[id];
     const label = DRONE_PART_LABELS[id];
     const operation = getPartOperation(state, id, context);
-    if (!part.installed) return operation.pending && operation.action ? `${lowerFirst(operation.action.label)} — «${label}»` : `установить «${label}»`;
+    const target: RecommendedTarget = { kind: "part", partId: id };
+    if (!part.installed) return { text: operation.pending && operation.action ? `${lowerFirst(operation.action.label)} — «${label}»` : `установить «${label}»`, target };
     if (!operation.pending) return null;
-    return operation.action ? `${lowerFirst(operation.action.label)} — «${label}»` : `выбрать длину винтов — «${label}»`;
+    return { text: operation.action ? `${lowerFirst(operation.action.label)} — «${label}»` : `выбрать длину винтов — «${label}»`, target };
   };
   const firstStep = (ids: readonly DronePartId[]) => ids.map(partStep).find((step) => step !== null) ?? null;
+  const wiring: RecommendedTarget = { kind: "wiring" };
+  const launch: RecommendedTarget = { kind: "launch" };
 
-  if (state.poweredOn) return "отключить аккумулятор после пробного включения";
+  if (state.poweredOn) return { text: "отключить аккумулятор после пробного включения", target: launch };
   const buildStep = firstStep(RECOMMENDED_PART_ORDER);
   if (buildStep) return buildStep;
   const missingWires = getMissingDroneWires(state).length;
-  if (missingWires > 0) return `припаять провода в панели «Подключение проводов» — осталось ${missingWires}`;
-  if (!state.xt60.insulated) return "собрать разъём XT60: термоусадка, пайка, изоляция контактов";
-  if (!state.capacitorInsulated) return "изолировать выводы конденсатора";
+  if (missingWires > 0) return { text: `припаять провода в панели «Подключение проводов» — осталось ${missingWires}`, target: wiring };
+  if (!state.xt60.insulated) return { text: "собрать разъём XT60: термоусадка, пайка, изоляция контактов", target: wiring };
+  if (!state.capacitorInsulated) return { text: "изолировать выводы конденсатора", target: wiring };
   const looseHarness = HARNESS_IDS.find((id) => !state.harnesses[id].tied);
-  if (looseHarness) return `уложить и закрепить стяжкой — ${lowerFirst(HARNESS_LABELS[looseHarness])}`;
+  if (looseHarness) return { text: `уложить и закрепить стяжкой — ${lowerFirst(HARNESS_LABELS[looseHarness])}`, target: { kind: "harness", harnessId: looseHarness } };
   const closingStep = firstStep(["frame.top", "battery"]);
   if (closingStep) return closingStep;
   if (!state.powerTested) {
-    if (!state.polarityChecked) return "отметить проверку «Полярность и питание»";
-    if (!state.continuityChecked) return "отметить проверку «КЗ и первое включение»";
-    return "подключить аккумулятор для пробного включения";
+    if (!state.polarityChecked) return { text: "отметить проверку «Полярность и питание»", target: launch };
+    if (!state.continuityChecked) return { text: "отметить проверку «КЗ и первое включение»", target: launch };
+    return { text: "подключить аккумулятор для пробного включения", target: launch };
   }
   const propellerStep = firstStep(PROPELLER_PART_IDS);
   if (propellerStep) return propellerStep;
   const openChecks = FLIGHT_CHECK_IDS.filter((id) => !state.flightChecks[id]).length;
-  return openChecks > 0 ? `подтвердить пункты предполётного чек-листа — осталось ${openChecks}` : "сборка завершена: дрон готов к предполётной подготовке";
+  return openChecks > 0
+    ? { text: `подтвердить пункты предполётного чек-листа — осталось ${openChecks}`, target: launch }
+    : { text: "сборка завершена: дрон готов к предполётной подготовке", target: null };
+}
+
+export function getRecommendedStep(state: FreeAssemblyState, context: PartOperationContext = DEFAULT_OPERATION_CONTEXT): string {
+  return getRecommendedAction(state, context).text;
+}
+
+/** What a row of the parts list says about a part at a glance. */
+export type PartStatus = "table" | "action" | "done";
+
+export function getPartStatus(state: FreeAssemblyState, id: DronePartId, context: PartOperationContext = DEFAULT_OPERATION_CONTEXT): PartStatus {
+  if (!state.parts[id].installed) return "table";
+  return getPartOperation(state, id, context).pending ? "action" : "done";
+}
+
+export interface PartInstallOption {
+  label: string;
+  mountId?: MotorPartId;
+}
+
+/** Ways to put a part on the drone without dragging it; a propeller offers every free motor, right or wrong. */
+export function getPartInstallOptions(state: FreeAssemblyState, id: DronePartId): PartInstallOption[] {
+  if (state.parts[id].installed) return [];
+  if (!isPropellerPartId(id)) return [{ label: "Установить на дрон" }];
+  return MOTOR_PART_IDS.filter((motorId) => !getPropellerOnMotor(state, motorId)).map((motorId) => ({ label: `На «${DRONE_PART_LABELS[motorId]}»`, mountId: motorId }));
+}
+
+export const BUILD_STAGE_IDS = ["frame", "motors", "electronics", "wiring", "harness", "closing", "power", "propellers"] as const;
+export type BuildStageId = (typeof BUILD_STAGE_IDS)[number];
+
+export interface BuildStage {
+  id: BuildStageId;
+  label: string;
+  done: number;
+  total: number;
+  complete: boolean;
+}
+
+const FRAME_STAGE_IDS: DronePartId[] = ["frame.bottom", ...FRAME_ARM_IDS, "frame.standoffs", "frame.sides"];
+const ELECTRONICS_STAGE_IDS: DronePartId[] = [...STACK_PART_IDS, "camera", "vtx", "receiver", "capacitor"];
+
+/** The whole build as eight stages with their own progress, for one overview above the scene. */
+export function getBuildStages(state: FreeAssemblyState, context: PartOperationContext = DEFAULT_OPERATION_CONTEXT): BuildStage[] {
+  const ready = (id: DronePartId) => getPartStatus(state, id, context) === "done";
+  const count = (ids: readonly DronePartId[]) => ids.filter(ready).length;
+  const stage = (id: BuildStageId, label: string, done: number, total: number, complete = done === total): BuildStage => ({ id, label, done, total, complete });
+  const soldered = DRONE_WIRE_IDS.length - getMissingDroneWires(state).length;
+  const battery = state.parts.battery;
+  return [
+    stage("frame", "Рама", count(FRAME_STAGE_IDS), FRAME_STAGE_IDS.length),
+    stage("motors", "Моторы", count(MOTOR_PART_IDS), MOTOR_PART_IDS.length),
+    stage("electronics", "Электроника", count(ELECTRONICS_STAGE_IDS), ELECTRONICS_STAGE_IDS.length),
+    stage("wiring", "Провода", soldered, DRONE_WIRE_IDS.length, soldered === DRONE_WIRE_IDS.length && state.xt60.insulated && state.capacitorInsulated),
+    stage("harness", "Жгуты", HARNESS_IDS.filter((id) => state.harnesses[id].tied).length, HARNESS_IDS.length),
+    stage("closing", "Закрытие", Number(state.parts["frame.top"].installed) + Number(isFrameClosed(state)), 2),
+    stage("power", "Питание", Number(battery.installed) + Number(Boolean(battery.fastenersInstalled)) + Number(Boolean(battery.balanceLeadTucked)) + Number(state.powerTested), 4),
+    stage("propellers", "Пропеллеры", count(PROPELLER_PART_IDS), PROPELLER_PART_IDS.length),
+  ];
+}
+
+/** First stage that still has work left; null once the drone is assembled. */
+export function getCurrentBuildStage(stages: BuildStage[]): BuildStageId | null {
+  return stages.find((stage) => !stage.complete)?.id ?? null;
 }

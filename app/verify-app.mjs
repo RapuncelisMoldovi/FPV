@@ -41,6 +41,32 @@ try {
   await waitForServer();
   browser = await chromium.launch({ headless: true, args: ["--use-angle=swiftshader", "--enable-webgl"] });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1 });
+  // The side panel shows one section at a time. Before acting on a control, open the section it lives in,
+  // the way a user would with the section switcher.
+  const locatorPrototype = Object.getPrototypeOf(page.locator("body"));
+  const clickLocator = locatorPrototype.click;
+  const revealSection = async (locator) => {
+    const section = await locator.first().evaluate((element) => {
+      const host = element.closest("[data-panel-section]");
+      return host && host.hasAttribute("hidden") ? host.getAttribute("data-panel-section") : null;
+    }, undefined, { timeout: 1500 }).catch(() => null);
+    if (section) await clickLocator.call(page.locator(`.panel-sections [data-section-tab="${section}"]`));
+  };
+  // Role queries skip hidden elements by default; controls of an inactive section must still be found,
+  // both to read their state and to know which section to open.
+  for (const prototype of [Object.getPrototypeOf(page), locatorPrototype]) {
+    const getByRole = prototype.getByRole;
+    prototype.getByRole = function (role, options = {}) {
+      return getByRole.call(this, role, { includeHidden: true, ...options });
+    };
+  }
+  for (const method of ["click", "selectOption", "hover"]) {
+    const original = locatorPrototype[method];
+    locatorPrototype[method] = async function (...args) {
+      await revealSection(this);
+      return original.apply(this, args);
+    };
+  }
   page.on("console", (message) => {
     if (message.type() === "error") consoleErrors.push(message.text());
   });
@@ -79,16 +105,59 @@ try {
   await page.locator(".free-drone-scene .scene-poster.ready").waitFor();
   check("Free assembly opens without lesson modes", await page.locator(".mode-switch").count() === 0 && await page.locator(".quiz-panel").count() === 0);
   check("Free assembly starts without parts", (await page.locator(".free-parts-panel .mono-label").textContent())?.trim() === "0 / 24");
-  check("Parts accordion sits at the top of the right sidebar", await page.locator(".free-assembly-sidebar > .free-parts-panel:first-child").count() === 1 && await page.locator(".workspace > .free-parts-panel").count() === 0);
+  check("Parts accordion sits at the top of the right sidebar", await page.locator(".free-assembly-sidebar > .panel-section[data-panel-section='parts'] > .free-parts-panel").count() === 1 && await page.locator(".free-assembly-sidebar > .next-step:first-child").count() === 1 && await page.locator(".workspace > .free-parts-panel").count() === 0);
   check("Parts accordion shows selected models", (await page.locator('.assembly-part[data-part-id="frame.bottom"]').textContent())?.includes("Nazgul5") && (await page.locator('.assembly-part[data-part-id="motor.0"]').textContent())?.includes("ECO II") && (await page.locator('.assembly-part[data-part-id="camera"]').textContent())?.includes("Ratel 2") && (await page.locator('.assembly-part[data-part-id="battery"]').textContent())?.includes("1100 мА·ч") && (await page.locator('.assembly-part[data-part-id="vtx"]').getAttribute("title"))?.includes("Singularity"));
   const partsAccordionToggle = page.getByRole("button", { name: /Узлы дрона/ });
   await partsAccordionToggle.click();
   check("Parts accordion collapses", await partsAccordionToggle.getAttribute("aria-expanded") === "false" && await page.locator(".assembly-part-list").count() === 0);
   await partsAccordionToggle.click();
   check("Parts accordion expands", await partsAccordionToggle.getAttribute("aria-expanded") === "true" && await page.locator(".assembly-part").count() === 24);
+  check("Side panel shows one of four sections at a time", await page.locator(".panel-sections button").count() === 4 && await page.locator(".panel-section:not([hidden])").count() === 1 && !(await page.locator(".wiring-panel").isVisible()));
+  await page.locator('.panel-sections [data-section-tab="wiring"]').click();
+  check("Section switcher opens the wiring panel and hides the parts list", await page.locator(".wiring-panel").isVisible() && !(await page.locator(".free-parts-panel").isVisible()) && await page.locator(".next-step").isVisible());
+  await page.locator('.panel-sections [data-section-tab="parts"]').click();
   const partGroup = (label) => page.locator(`.assembly-part-group[aria-label="${label}"]`);
   const nextStep = async () => (await page.locator(".next-step").textContent()) ?? "";
   check("Next recommended step starts with the bottom plate", (await nextStep()).includes("Следующий рекомендуемый шаг") && (await nextStep()).includes("Нижняя пластина"));
+  // Audit stage B: a step can be found and done from the keyboard, without dragging.
+  const bottomPlate = page.locator('.assembly-part[data-part-id="frame.bottom"]');
+  const stageCard = page.locator(".part-operation-card");
+  check("Stage tracker lists eight stages and marks the frame as current", await page.locator(".stage-tracker button").count() === 8 && await page.locator('.stage-tracker [data-stage="frame"]').getAttribute("aria-current") === "step" && await page.locator(".stage-tracker [aria-current]").count() === 1);
+  check("Parts on the table are marked in the list", await page.locator('.assembly-part[data-status="table"]').count() === 24 && (await bottomPlate.locator(".assembly-part-status").textContent())?.trim() === "На столе");
+  await page.locator(".next-step-show").focus();
+  await page.keyboard.press("Enter");
+  check("Show button opens the card of the recommended part", await stageCard.getAttribute("data-part-id") === "frame.bottom");
+  await stageCard.locator('[data-install="own"]').focus();
+  await page.keyboard.press("Enter");
+  check("Part installs from its card with the keyboard", await bottomPlate.getAttribute("data-installed") === "true" && await bottomPlate.getAttribute("data-status") === "done" && (await bottomPlate.locator(".assembly-part-status").textContent())?.trim() === "Готово");
+  check("Stage tracker counts the installed part", (await page.locator('.stage-tracker [data-stage="frame"]').textContent())?.includes("1/7"));
+  await page.locator('.part-label[data-part-label="frame.bottom"]').waitFor();
+  check("Selected part is named in the scene", (await page.locator(".part-label.selected").textContent())?.trim() === "Нижняя пластина");
+  check("Installed part cannot be removed while locked", await stageCard.locator(".part-remove").isDisabled() && await stageCard.locator("[data-install]").count() === 0);
+  await stageCard.locator(".part-lock").focus();
+  await page.keyboard.press("Enter");
+  await stageCard.locator(".part-remove").focus();
+  await page.keyboard.press("Enter");
+  check("Unlocked part returns to the table from its card", await bottomPlate.getAttribute("data-installed") === "false" && await bottomPlate.getAttribute("data-status") === "table");
+  await stageCard.getByRole("button", { name: "Закрыть карточку детали", exact: true }).click();
+  await page.locator('.stage-tracker [data-stage="wiring"]').click();
+  check("Stage tracker opens the section of its stage", await page.locator(".wiring-panel").isVisible() && !(await page.locator(".free-parts-panel").isVisible()));
+  await page.locator('.panel-sections [data-section-tab="parts"]').click();
+  const smallFonts = await page.evaluate(() => {
+    const found = [];
+    const walk = (rules) => {
+      for (const rule of rules) {
+        if (rule.cssRules) walk(rule.cssRules);
+        const size = rule.style?.fontSize;
+        if (size && size.endsWith("px") && parseFloat(size) < 11) found.push(`${rule.selectorText}: ${size}`);
+      }
+    };
+    for (const sheet of document.styleSheets) {
+      try { walk(sheet.cssRules); } catch {}
+    }
+    return found;
+  });
+  check("No style sets text smaller than 11 px", smallFonts.length === 0, JSON.stringify(smallFonts));
   check("Part groups show their own counters", (await partGroup("Рама").locator(".assembly-group-count").textContent())?.trim() === "0 / 8" && (await partGroup("Пропеллеры").locator(".assembly-group-count").textContent())?.trim() === "0 / 4" && await page.locator(".assembly-part-group").count() === 6);
   await partGroup("Моторы").getByRole("button", { name: /Моторы/ }).click();
   check("A part group collapses on its own", await page.locator('.assembly-part[data-part-id="motor.0"]').count() === 0 && await page.locator('.assembly-part[data-part-id="frame.bottom"]').count() === 1 && await partGroup("Моторы").getByRole("button", { name: /Моторы/ }).getAttribute("aria-expanded") === "false");
@@ -103,7 +172,7 @@ try {
     const bounds = element.getBoundingClientRect();
     return Math.abs(bounds.width - window.innerWidth) < 2 && Math.abs(bounds.height - window.innerHeight) < 2;
   }));
-  check("Free fullscreen keeps assembly interface", await page.locator(".free-assembly-layout .lesson-sidebar").isVisible() && await page.locator(".free-parts-panel").isVisible() && await page.locator(".wiring-panel").isVisible());
+  check("Free fullscreen keeps assembly interface", await page.locator(".free-assembly-layout .lesson-sidebar").isVisible() && await page.locator(".free-parts-panel").isVisible() && await page.locator(".panel-sections").isVisible());
   check("Fullscreen parts stay inside the right sidebar", await page.locator(".free-parts-panel").evaluate((element) => {
     const bounds = element.getBoundingClientRect();
     const sidebar = element.closest(".lesson-sidebar").getBoundingClientRect();
@@ -325,6 +394,13 @@ try {
   check("Dragging parts does not open the part card", await partCard.count() === 0);
   await clickFreePart("frame.arm.0", false);
   check("Clicking a part on the table opens its card without lifting it", await partCard.getAttribute("data-part-id") === "frame.arm.0" && await partCard.getAttribute("data-operation") === "rotate" && await page.locator(".free-drone-scene").getAttribute("data-dragging-part") === "");
+  check("Hovered part is highlighted in the scene and in the parts list", await page.locator(".free-drone-scene").getAttribute("data-hovered-part") === "frame.arm.0" && await page.locator('.assembly-part.hovered[data-part-id="frame.arm.0"]').count() === 1);
+  check("Selected part is marked in the parts list", await page.locator('.assembly-part.active[data-part-id="frame.arm.0"]').count() === 1 && await page.locator(".assembly-part.active").count() === 1);
+  await page.screenshot({ path: path.join(artifacts, "12-part-selected.png"), fullPage: true });
+  await page.locator('.assembly-part[data-part-id="motor.2"] .assembly-part-select').hover();
+  check("Hovering a row in the parts list highlights that part in the scene", await page.locator(".free-drone-scene").getAttribute("data-hovered-part") === "motor.2");
+  await page.mouse.move(5, 5);
+  check("Highlight clears when the pointer leaves", await page.locator(".free-drone-scene").getAttribute("data-hovered-part") === "");
   check("Part card sits inside the 3D scene", await page.locator(".free-drone-scene > .part-operation-card").count() === 1);
   check("Arm without the bottom plate explains the block in its card", (await partCard.locator(".part-operation-reason").textContent())?.includes("Нижняя пластина"));
   await closePartCard();
@@ -350,6 +426,9 @@ try {
   });
   check("Assembly toast is centered inside the scene and removed from the sidebar", toastLayout?.inScene && toastLayout.outsideSidebar && toastLayout.centered && toastLayout.insideViewport);
   await page.screenshot({ path: path.join(artifacts, "12-assembly-toast.png"), fullPage: true });
+  check("Refused part keeps its reason in the part card", await partCard.getAttribute("data-part-id") === "motor.0" && (await partCard.locator(".part-operation-reason").first().textContent())?.includes("Луч 1"));
+  await page.waitForTimeout(6400);
+  check("Assembly message hides on its own while the card keeps the reason", await page.locator(".assembly-feedback").count() === 0 && (await partCard.locator(".part-operation-reason").first().textContent())?.includes("Луч 1"));
   await dragFreePart("frame.arm.0");
   check("Installed arm opens its card with the screw set", await partCard.getAttribute("data-part-id") === "frame.arm.0" && await partCard.getAttribute("data-operation") === "fasten");
   await dragFreePart("motor.0", true, false, false);
@@ -407,7 +486,7 @@ try {
   await page.screenshot({ path: path.join(artifacts, "15-stack-open.png"), fullPage: true });
   check("Eighteen internal and frame parts install independently", (await page.locator(".free-parts-panel .mono-label").textContent())?.trim() === "18 / 24");
   check("Installed parts are locked by default", await page.locator(".assembly-part[data-installed='true'][data-locked='true']").count() === 18);
-  check("Part panel contains only lock controls", await page.locator(".free-parts-panel .part-lock").count() === 18);
+  check("Part rows show a status instead of lock controls", await page.locator(".free-parts-panel .part-lock").count() === 0 && await page.locator(".free-parts-panel .assembly-part-status").count() === 24 && await partState("stack.fc").getAttribute("data-status") === "action" && await partState("camera").getAttribute("data-status") === "done");
   await dragFreePart("battery", true, false, false);
   check("Battery requires the closed top plate", (await page.locator(".assembly-feedback.error").textContent())?.includes("Верхняя пластина"));
   await dragFreePart("frame.top", true, false, false);
@@ -475,6 +554,15 @@ try {
   await prepareXt60();
   await page.screenshot({ path: path.join(artifacts, "16-power-wiring.png"), fullPage: true });
   check("All 27 wires are manually selected and soldered", await page.locator(".wiring-panel").getAttribute("data-soldered-count") === "27");
+  const sceneInViewport = () => page.locator(".free-drone-scene canvas").evaluate((canvas) => {
+    const bounds = canvas.getBoundingClientRect();
+    return bounds.top >= 0 && bounds.bottom <= window.innerHeight && bounds.height >= 250;
+  });
+  check("Scene stays on screen while the wiring section is in use", await page.locator(".wiring-panel").isVisible() && await sceneInViewport());
+  check("Secondary buttons share one style", await page.getByRole("button", { name: "Отпаять провода от XT60", exact: true }).evaluate((button) => {
+    const style = getComputedStyle(button);
+    return style.borderTopStyle === "solid" && style.borderTopWidth === "1px" && parseFloat(style.minHeight) >= 44 && style.fontFamily.includes("Manrope");
+  }));
   check("Soldered wires are not laid yet", await page.locator(".wiring-panel").getAttribute("data-routed-count") === "0" && await harnessPanel.getAttribute("data-tied-count") === "0");
   check("Per-wire routing button is removed", await page.getByRole("button", { name: "Уложить и зафиксировать провод", exact: true }).count() === 0);
   await dragFreePart("frame.top", true, false, false);
@@ -667,8 +755,10 @@ try {
   const lockedCameraPoint = freeProjector.project(freePartPoint("camera", true));
   await page.mouse.click(lockedCameraPoint.x, lockedCameraPoint.y);
   check("Locked part click does not start removal", await page.locator(".free-drone-scene").getAttribute("data-dragging-part") === "" && await partState("camera").getAttribute("data-installed") === "true");
-  if (await partCard.count()) await closePartCard();
-  await page.getByRole("button", { name: "Разблокировать: FPV-камера", exact: true }).click();
+  if (await partCard.count() === 0 || await partCard.getAttribute("data-part-id") !== "camera") await partState("camera").locator(".assembly-part-select").click();
+  await partCard.getByRole("button", { name: "Разблокировать: FPV-камера", exact: true }).click();
+  check("Lock is switched in the part card", await partState("camera").getAttribute("data-locked") === "false");
+  await closePartCard();
   await dragFreePart("camera", false);
   check("Power stays off during dismantling", (await page.locator(".free-drone-scene .scene-readout").textContent())?.includes("POWER OFF"));
   check("Removing a part clears only its three wires", await page.locator(".wiring-panel").getAttribute("data-soldered-count") === "24");
@@ -698,7 +788,12 @@ try {
   await dragFreePart("propeller.3", true, false, true, "propeller.0");
   check("Flight checklist waits for every propeller nut", await page.locator(".flight-checklist").count() === 0 && (await page.locator(".preflight-readiness").textContent())?.includes("гаек"));
   await tightenPropellerNut("propeller.3");
-  for (const id of ["propeller.1", "propeller.2"]) await installPropeller(id, dragFreePart);
+  await installPropeller("propeller.1", dragFreePart);
+  await partState("propeller.2").locator(".assembly-part-select").click();
+  check("Propeller card offers only the free motors", await partCard.locator("[data-install]").count() === 1);
+  await partCard.locator('[data-install="motor.2"]').click();
+  check("Propeller installs on a chosen motor from its card", await partState("propeller.2").getAttribute("data-mount") === "motor.2" && await partCard.getAttribute("data-operation") === "fasten");
+  await tightenPropellerNut("propeller.2");
   check("Propellers install after the repeated power test", (await page.locator(".free-parts-panel .mono-label").textContent())?.trim() === "24 / 24");
   check("Flight readiness requires the checklist", await page.locator(".preflight-panel").getAttribute("data-flight-ready") === "false" && await page.locator(".preflight-panel").getAttribute("data-flight-check-count") === "0");
   for (const label of ["Винты и гайки", "Аккумулятор и провода", "Управление и FPV", "Зона запуска"]) {
@@ -745,6 +840,12 @@ try {
   await page.waitForTimeout(400);
   freeProjector = await createFreeProjector();
   check("No free mobile horizontal overflow", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  check("Mobile parts list is one column with full part names", await page.locator(".assembly-part-list").evaluate((list) => {
+    const rows = [...list.querySelectorAll(".assembly-part")];
+    const lefts = new Set(rows.map((row) => Math.round(row.getBoundingClientRect().left)));
+    const clipped = rows.filter((row) => { const name = row.querySelector("strong"); return name.scrollWidth > name.clientWidth + 1; });
+    return rows.length === 24 && lefts.size === 1 && clipped.length === 0;
+  }));
   await page.screenshot({ path: path.join(artifacts, "23-free-mobile-empty.png"), fullPage: true });
   await page.getByRole("button", { name: "Развернуть 3D-сцену на весь экран", exact: true }).click();
   await page.locator(".free-assembly-layout.fullscreen-active").waitFor();
@@ -807,7 +908,7 @@ try {
   for (const part of ["frame.standoffs", "frame.sides", "camera", "vtx"]) await touchDragPart(part);
   await attachAntenna();
   for (const part of ["receiver", "capacitor"]) await touchDragPart(part);
-  check("Mobile assembly toast stays visible at the top center of the scene", await page.locator(".assembly-feedback").evaluate((toast) => {
+  check("Mobile assembly message stays visible inside the scene", await page.locator(".assembly-feedback").evaluate((toast) => {
     const toastRect = toast.getBoundingClientRect();
     const sceneRect = toast.closest(".free-drone-scene").getBoundingClientRect();
     return Math.abs((toastRect.left + toastRect.width / 2) - (sceneRect.left + sceneRect.width / 2)) < 2
@@ -836,6 +937,12 @@ try {
   await touchDragPart("battery");
   await strapBattery();
   check("Mobile completes all manual wire connections and routing", await page.locator(".wiring-panel").getAttribute("data-soldered-count") === "27" && await page.locator(".wiring-panel").getAttribute("data-routed-count") === "27");
+  await page.locator('.panel-sections [data-section-tab="wiring"]').click();
+  await page.getByRole("combobox", { name: "Узел для подключения проводов" }).scrollIntoViewIfNeeded();
+  check("Mobile scene stays on screen while the wiring section is in use", await page.locator(".free-drone-scene canvas").evaluate((canvas) => {
+    const bounds = canvas.getBoundingClientRect();
+    return bounds.top >= 0 && bounds.bottom <= window.innerHeight && bounds.height >= 250;
+  }));
   await page.getByRole("button", { name: /Полярность и питание/ }).click();
   await page.getByRole("button", { name: /КЗ и первое включение/ }).click();
   await page.getByRole("button", { name: "Подключить аккумулятор" }).click();

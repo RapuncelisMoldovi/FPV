@@ -10,8 +10,6 @@ import {
   Grip,
   Cpu,
   Lightbulb,
-  Lock,
-  LockOpen,
   Nut,
   PlugZap,
   Power,
@@ -20,6 +18,7 @@ import {
   ShieldCheck,
   TriangleAlert,
   Video,
+  Wrench,
 } from "lucide-react";
 import { useState, type ComponentType } from "react";
 import {
@@ -37,8 +36,11 @@ import {
   getMissingDroneParts,
   getMissingDroneWires,
   getMissingRoutedWires,
+  getBuildStages,
+  getCurrentBuildStage,
+  getPartStatus,
   getPowerSafetyBlockReason,
-  getRecommendedStep,
+  getRecommendedAction,
   isDroneFlightReady,
   isDroneRoutingComplete,
   isDroneWiringComplete,
@@ -46,12 +48,14 @@ import {
   isPropellerPartId,
   isStackInstalled,
   isStackSecured,
+  type BuildStageId,
   type DronePartId,
   type FlightCheckId,
+  type PartStatus,
 } from "../../../features/free-assembly/free-assembly.js";
 import { getEquipmentOption } from "../config/drone-equipment";
 import { getFlightStack } from "../config/flight-stacks";
-import { getOperationContext, useFreeAssemblyStore } from "../store/free-assembly-store";
+import { getOperationContext, useFreeAssemblyStore, type PanelSection } from "../store/free-assembly-store";
 import { useLessonStore } from "../store/lesson-store";
 
 const PART_CONTENT: Record<DronePartId, { label: string; description: string; icon: ComponentType<{ size?: number }> }> = {
@@ -97,19 +101,82 @@ const FLIGHT_CHECK_CONTENT: Record<FlightCheckId, { label: string; description: 
   area: { label: "Зона запуска", description: "Люди и препятствия удалены, место запуска свободно", icon: ShieldCheck },
 };
 
+/** The advisory next action; it stays above the panel sections so it is visible in every one of them. */
+export function NextStepHint() {
+  const assembly = useFreeAssemblyStore((state) => state.assembly);
+  const stackLayers = useFreeAssemblyStore((state) => state.stackLayers);
+  const showRecommendedStep = useFreeAssemblyStore((state) => state.showRecommendedStep);
+  const { text, target } = getRecommendedAction(assembly, getOperationContext(stackLayers));
+  return (
+    <div className="next-step" data-target={target?.kind ?? ""}>
+      <Lightbulb size={14} aria-hidden="true" />
+      <span aria-live="polite"><strong>Следующий рекомендуемый шаг:</strong> {text}.</span>
+      {target && (
+        <button type="button" className="next-step-show" onClick={showRecommendedStep} title="Открыть место, где выполняется этот шаг">
+          Показать
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Panel section in which the work of a build stage is done. */
+const STAGE_SECTIONS: Record<BuildStageId, PanelSection> = {
+  frame: "parts",
+  motors: "parts",
+  electronics: "parts",
+  wiring: "wiring",
+  harness: "harness",
+  closing: "parts",
+  power: "launch",
+  propellers: "parts",
+};
+
+/** The whole build at a glance above the scene; a stage opens the panel section where it is done. */
+export function BuildStageTracker() {
+  const assembly = useFreeAssemblyStore((state) => state.assembly);
+  const stackLayers = useFreeAssemblyStore((state) => state.stackLayers);
+  const setActiveSection = useFreeAssemblyStore((state) => state.setActiveSection);
+  const stages = getBuildStages(assembly, getOperationContext(stackLayers));
+  const current = getCurrentBuildStage(stages);
+  return (
+    <ol className="stage-tracker" aria-label="Этапы сборки">
+      {stages.map((stage, index) => (
+        <li key={stage.id} className={`${stage.complete ? "complete" : ""}${stage.id === current ? " current" : ""}`}>
+          <button
+            type="button"
+            onClick={() => setActiveSection(STAGE_SECTIONS[stage.id])}
+            aria-current={stage.id === current ? "step" : undefined}
+            aria-label={`Этап ${index + 1} из ${stages.length}: ${stage.label}, выполнено ${stage.done} из ${stage.total}`}
+            data-stage={stage.id}
+            data-complete={stage.complete}
+          >
+            <span className="stage-index" aria-hidden="true">{stage.complete ? <Check size={12} /> : index + 1}</span>
+            <span className="stage-label">{stage.label}</span>
+            <small>{stage.done}/{stage.total}</small>
+          </button>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+const PART_STATUS_LABELS: Record<PartStatus, string> = { table: "На столе", action: "Нужно действие", done: "Готово" };
+
 export function FreePartsPanel() {
   const assembly = useFreeAssemblyStore((state) => state.assembly);
   const equipment = useFreeAssemblyStore((state) => state.equipment);
-  const togglePartLock = useFreeAssemblyStore((state) => state.togglePartLock);
+  const stackLayers = useFreeAssemblyStore((state) => state.stackLayers);
+  const operationContext = getOperationContext(stackLayers);
   const activePartId = useFreeAssemblyStore((state) => state.activePartId);
   const selectPart = useFreeAssemblyStore((state) => state.selectPart);
+  const hoveredPartId = useFreeAssemblyStore((state) => state.hoveredPartId);
+  const hoverPart = useFreeAssemblyStore((state) => state.hoverPart);
   const selectedStackId = useLessonStore((state) => state.selectedStackId);
   const stack = getFlightStack(selectedStackId);
   const installedCount = DRONE_PART_IDS.filter((id) => assembly.parts[id].installed).length;
   const [expanded, setExpanded] = useState(true);
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
-  const stackLayers = useFreeAssemblyStore((state) => state.stackLayers);
-  const nextStep = getRecommendedStep(assembly, getOperationContext(stackLayers));
 
   return (
     <section className={expanded ? "panel free-parts-panel expanded" : "panel free-parts-panel"} aria-labelledby="free-parts-title">
@@ -128,13 +195,9 @@ export function FreePartsPanel() {
           </button>
         </h2>
       </div>
-      <p className="next-step" aria-live="polite">
-        <Lightbulb size={14} aria-hidden="true" />
-        <span><strong>Следующий рекомендуемый шаг:</strong> {nextStep}.</span>
-      </p>
       {expanded && (
         <div id="free-parts-content" className="free-parts-content">
-          <p className="free-panel-intro">Перетаскивайте отдельные детали на 3D-стол. Нажмите на деталь, чтобы открыть её операции. Замок защищает установленный узел от случайного снятия.</p>
+          <p className="free-panel-intro">Перетащите деталь на дрон или нажмите на неё и выберите «Установить на дрон» в карточке. Там же её операции, замок от случайного снятия и демонтаж.</p>
           <div className="assembly-part-list" role="list" aria-label="Состояние узлов свободной сборки">
             {PART_GROUPS.map((group) => {
               const groupInstalled = group.ids.filter((id) => assembly.parts[id].installed).length;
@@ -177,16 +240,22 @@ export function FreePartsPanel() {
                             : isPropellerPartId(id)
                               ? `5″ · ${SPIN_LABELS[PROPELLER_SPIN[id]]}`
                               : "";
+                  const status = getPartStatus(assembly, id, operationContext);
                   const detailedModel = id === "vtx"
                     ? `${model} + ${getEquipmentOption("antenna", equipment.antenna).shortName}`
                     : model;
                   return (
                     <div
                       key={id}
-                      className={installed ? "assembly-part installed" : "assembly-part"}
+                      className={`assembly-part${installed ? " installed" : ""}${hoveredPartId === id ? " hovered" : ""}${activePartId === id ? " active" : ""}`}
+                      onMouseEnter={() => hoverPart(id)}
+                      onMouseLeave={() => hoverPart(null)}
+                      onFocus={() => hoverPart(id)}
+                      onBlur={() => hoverPart(null)}
                       data-part-id={id}
                       data-installed={installed}
                       data-locked={installed && locked}
+                      data-status={status}
                       data-orientation={orientation}
                       data-fasteners={fastenersInstalled}
                       data-screw-length={screwLength ?? undefined}
@@ -205,19 +274,9 @@ export function FreePartsPanel() {
                         <strong>{content.label}</strong>
                         <small>{detailedModel}</small>
                       </button>
-                      <span className="assembly-part-action">
-                        {installed ? (
-                          <button
-                            type="button"
-                            className={locked ? "part-lock locked" : "part-lock"}
-                            onClick={() => togglePartLock(id)}
-                            aria-label={`${locked ? "Разблокировать" : "Заблокировать"}: ${content.label}`}
-                            aria-pressed={locked}
-                            title={locked ? "Разблокировать для демонтажа" : "Заблокировать от случайного снятия"}
-                          >
-                            {locked ? <Lock size={15} /> : <LockOpen size={15} />}
-                          </button>
-                        ) : <Grip size={16} aria-label="Деталь на столе" />}
+                      <span className={`assembly-part-status ${status}`}>
+                        {status === "done" ? <Check size={13} aria-hidden="true" /> : status === "action" ? <Wrench size={13} aria-hidden="true" /> : <Grip size={13} aria-hidden="true" />}
+                        <span>{PART_STATUS_LABELS[status]}</span>
                       </span>
                     </div>
                   );

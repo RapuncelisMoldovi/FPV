@@ -54,7 +54,7 @@ export const EQUIPMENT_GROUPS: EquipmentGroup[] = [
         spec: "Freestyle · лучи 5 мм",
         description: "Усиленная freestyle-рама с просторным центральным отсеком.",
         sourceUrl: "https://geprc.com/product/geprc-gep-mk5-frame/",
-        visual: { bodyColor: "#242b29", accentColor: "#c76542", armWidth: 0.58 },
+        visual: { bodyColor: "#46524e", accentColor: "#c76542", armWidth: 0.58 },
       },
       {
         id: "iflight-nazgul5",
@@ -63,7 +63,7 @@ export const EQUIPMENT_GROUPS: EquipmentGroup[] = [
         spec: "True-X · лучи 5 мм",
         description: "Симметричная геометрия True-X и более лёгкие узкие лучи.",
         sourceUrl: "https://www.iflight.com/en-Evoque-F5-V3.html",
-        visual: { bodyColor: "#20282a", accentColor: "#b7d936", armWidth: 0.46 },
+        visual: { bodyColor: "#414e51", accentColor: "#b7d936", armWidth: 0.46 },
       },
     ],
   },

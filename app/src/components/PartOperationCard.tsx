@@ -1,5 +1,5 @@
-import { Cable, Check, Droplet, Minus, Nut, RotateCw, TriangleAlert, Waves, X } from "lucide-react";
-import { DRONE_PART_LABELS, getPartOperation } from "../../../features/free-assembly/free-assembly.js";
+import { ArrowDownToLine, ArrowUpFromLine, Cable, Check, Droplet, Lock, LockOpen, Minus, Nut, RotateCw, TriangleAlert, Waves, X } from "lucide-react";
+import { DRONE_PART_LABELS, getPartInstallOptions, getPartOperation } from "../../../features/free-assembly/free-assembly.js";
 import { getOperationContext, useFreeAssemblyStore } from "../store/free-assembly-store";
 
 /** Context card of the active part: its state, one main action and the reason the next step is blocked. */
@@ -10,8 +10,15 @@ export function PartOperationCard() {
   const selectPart = useFreeAssemblyStore((state) => state.selectPart);
   const runPartOperation = useFreeAssemblyStore((state) => state.runPartOperation);
   const choosePartOption = useFreeAssemblyStore((state) => state.choosePartOption);
+  const partRejection = useFreeAssemblyStore((state) => state.partRejection);
+  const setPartInstalled = useFreeAssemblyStore((state) => state.setPartInstalled);
+  const togglePartLock = useFreeAssemblyStore((state) => state.togglePartLock);
   if (!activePartId) return null;
   const { status, action, blockReason, choice, checks } = getPartOperation(assembly, activePartId, getOperationContext(stackLayers));
+  const label = DRONE_PART_LABELS[activePartId];
+  const { installed, locked } = assembly.parts[activePartId];
+  const installOptions = getPartInstallOptions(assembly, activePartId);
+  const rejection = partRejection?.partId === activePartId && partRejection.assembly === assembly && partRejection.text !== blockReason ? partRejection.text : null;
   const ActionIcon = action?.kind === "rotate" ? RotateCw : action?.kind === "threadlock" ? Droplet : action?.kind === "tuck" ? Cable : action?.kind === "attach" || action?.kind === "detach" ? Waves : Nut;
 
   return (
@@ -67,6 +74,55 @@ export function PartOperationCard() {
           <ActionIcon size={16} />
           <span>{action.label}</span>
         </button>
+      )}
+      {installOptions.length > 0 && (
+        <div className={installOptions[0]?.mountId ? "part-operation-install several" : "part-operation-install"} role="group" aria-label="Установка без перетаскивания">
+          {installOptions[0]?.mountId && <span>На мотор</span>}
+          {installOptions.map((option) => (
+            <button
+              key={option.mountId ?? "own"}
+              type="button"
+              className="part-operation-action"
+              data-install={option.mountId ?? "own"}
+              onClick={() => setPartInstalled(activePartId, true, option.mountId)}
+              aria-label={option.mountId ? `Установить ${option.label.toLowerCase()}` : undefined}
+              title={option.mountId ? `Установить ${option.label.toLowerCase()}` : undefined}
+            >
+              {option.mountId ? <span>{Number(option.mountId.split(".")[1]) + 1}</span> : <><ArrowDownToLine size={16} /><span>{option.label}</span></>}
+            </button>
+          ))}
+        </div>
+      )}
+      {installed && (
+        <div className="part-operation-secondary">
+          <button
+            type="button"
+            className={locked ? "secondary-action part-lock locked" : "secondary-action part-lock"}
+            onClick={() => togglePartLock(activePartId)}
+            aria-label={`${locked ? "Разблокировать" : "Заблокировать"}: ${label}`}
+            aria-pressed={locked}
+            title={locked ? "Разблокировать для демонтажа" : "Заблокировать от случайного снятия"}
+          >
+            {locked ? <Lock size={15} /> : <LockOpen size={15} />}
+            <span>{locked ? "Разблокировать" : "Заблокировать"}</span>
+          </button>
+          <button
+            type="button"
+            className="secondary-action part-remove"
+            onClick={() => setPartInstalled(activePartId, false)}
+            disabled={locked}
+            title={locked ? "Сначала разблокируйте деталь" : "Вернуть деталь на стол"}
+          >
+            <ArrowUpFromLine size={15} />
+            <span>Снять с дрона</span>
+          </button>
+        </div>
+      )}
+      {rejection && (
+        <p className="part-operation-reason" data-rejection="true">
+          <TriangleAlert size={14} aria-hidden="true" />
+          <span>{rejection}</span>
+        </p>
       )}
       {blockReason && (
         <p className="part-operation-reason">

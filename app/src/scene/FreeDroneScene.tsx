@@ -67,6 +67,9 @@ const FREE_CAMERAS: Record<CameraPreset, { position: Point3; target: Point3 }> =
 };
 
 const FREE_STACK_SCALE = 0.78;
+/** How long a message stays over the scene; errors linger a little longer and are kept in the part card. */
+const FEEDBACK_SUCCESS_MS = 4000;
+const FEEDBACK_ERROR_MS = 6000;
 
 interface LayerDragState {
   layer: StackLayer;
@@ -696,6 +699,8 @@ export function FreeDroneScene({ camera }: { camera: CameraPreset }) {
   const [layerDrag, setLayerDrag] = useState<LayerDragState | null>(null);
   const [hoveredLayer, setHoveredLayer] = useState<StackLayer | null>(null);
   const [harnessDrag, setHarnessDrag] = useState<HarnessId | null>(null);
+  const hoveredPartId = useFreeAssemblyStore((state) => state.hoveredPartId);
+  const dismissAssemblyFeedback = useFreeAssemblyStore((state) => state.dismissAssemblyFeedback);
   const [harnessHover, setHarnessHover] = useState<string | null>(null);
   const topPlateInstalled = useFreeAssemblyStore((state) => state.assembly.parts["frame.top"].installed);
   const topPlateHidden = useFreeAssemblyStore((state) => state.topPlateHidden);
@@ -703,6 +708,11 @@ export function FreeDroneScene({ camera }: { camera: CameraPreset }) {
   const layerDragRef = useRef<LayerDragState | null>(null);
   const assembly = useFreeAssemblyStore((state) => state.assembly);
   const assemblyFeedback = useFreeAssemblyStore((state) => state.assemblyFeedback);
+  useEffect(() => {
+    if (!assemblyFeedback) return;
+    const timer = window.setTimeout(dismissAssemblyFeedback, assemblyFeedback.type === "error" ? FEEDBACK_ERROR_MS : FEEDBACK_SUCCESS_MS);
+    return () => window.clearTimeout(timer);
+  }, [assemblyFeedback, dismissAssemblyFeedback]);
   const stackLayers = useFreeAssemblyStore((state) => state.stackLayers);
   const dropPart = useFreeAssemblyStore((state) => state.dropPart);
   const setStackLayerPosition = useFreeAssemblyStore((state) => state.setStackLayerPosition);
@@ -783,6 +793,7 @@ export function FreeDroneScene({ camera }: { camera: CameraPreset }) {
       data-drag-z={drag?.position[2] ?? ""}
       data-drag-offset-x={drag?.offsetX ?? ""}
       data-drag-offset-z={drag?.offsetZ ?? ""}
+      data-hovered-part={hoveredPartId ?? ""}
       data-dragging-layer={layerDrag?.layer ?? ""}
       data-dragging-harness={harnessDrag ?? ""}
       data-top-plate-hidden={topPlateHidden}
