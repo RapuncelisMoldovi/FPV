@@ -1,6 +1,9 @@
 import { ArrowDownToLine, ArrowUpFromLine, Cable, Check, Droplet, Lock, LockOpen, Minus, Nut, RotateCw, TriangleAlert, Waves, X } from "lucide-react";
 import { DRONE_PART_LABELS, getPartInstallOptions, getPartOperation } from "../../../features/free-assembly/free-assembly.js";
+import { describeBlockReason } from "../../../features/free-assembly/mistakes.js";
+import { getPartReference } from "../../../features/free-assembly/part-reference.js";
 import { getOperationContext, useFreeAssemblyStore } from "../store/free-assembly-store";
+import { focusPartListEntry, PART_CARD_ID } from "./part-card-focus";
 
 /** Context card of the active part: its state, one main action and the reason the next step is blocked. */
 export function PartOperationCard() {
@@ -13,9 +16,14 @@ export function PartOperationCard() {
   const partRejection = useFreeAssemblyStore((state) => state.partRejection);
   const setPartInstalled = useFreeAssemblyStore((state) => state.setPartInstalled);
   const togglePartLock = useFreeAssemblyStore((state) => state.togglePartLock);
+  const mode = useFreeAssemblyStore((state) => state.mode);
   if (!activePartId) return null;
-  const { status, action, blockReason, choice, checks } = getPartOperation(assembly, activePartId, getOperationContext(stackLayers));
+  const operation = getPartOperation(assembly, activePartId, getOperationContext(stackLayers));
+  const { status, action, choice, checks } = operation;
+  // In an exam the card tells why only after an attempt: a reason shown in advance would name the mistake before it is made.
+  const blockReason = operation.blockReason && mode === "training" ? describeBlockReason(operation.blockReason, mode) : null;
   const label = DRONE_PART_LABELS[activePartId];
+  const reference = getPartReference(activePartId);
   const { installed, locked } = assembly.parts[activePartId];
   const installOptions = getPartInstallOptions(assembly, activePartId);
   const rejection = partRejection?.partId === activePartId && partRejection.assembly === assembly && partRejection.text !== blockReason ? partRejection.text : null;
@@ -23,10 +31,18 @@ export function PartOperationCard() {
 
   return (
     <section
+      id={PART_CARD_ID}
+      tabIndex={-1}
       className="panel part-operation-card"
       aria-labelledby="part-operation-title"
       data-part-id={activePartId}
       data-operation={action?.kind ?? ""}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        selectPart(null);
+        focusPartListEntry(activePartId);
+      }}
     >
       <div className="part-operation-heading">
         <h3 id="part-operation-title">{DRONE_PART_LABELS[activePartId]}</h3>
@@ -41,6 +57,10 @@ export function PartOperationCard() {
         </button>
       </div>
       <p className="part-operation-status" aria-live="polite">{status}</p>
+      <div className="part-reference">
+        <p>{reference.purpose}</p>
+        {mode === "training" && <p><strong>Типичная ошибка:</strong> {reference.typicalMistake}</p>}
+      </div>
       {checks && (
         <ul className="part-operation-checks" aria-label="Проверки монтажа">
           {checks.map((check) => (

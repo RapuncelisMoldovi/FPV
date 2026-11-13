@@ -3,7 +3,10 @@ import type { ThreeEvent } from "@react-three/fiber";
 import type { BoardComponentId } from "../config/board-components";
 import type { Point3 } from "../config/flight-stacks";
 import { useComponentStore } from "../store/component-store";
-import { useLessonStore } from "../store/lesson-store";
+import { selectSolderViewClear, useFreeAssemblyStore } from "../store/free-assembly-store";
+
+/** Board body and solder pads stay; chips, connectors and leads cover the markings. */
+const SOLDER_VIEW_KEPT = new Set<BoardComponentId>(["pads", "esc"]);
 
 interface ComponentTargetProps {
   id: BoardComponentId;
@@ -13,13 +16,16 @@ interface ComponentTargetProps {
 }
 
 export function ComponentVisual({ id, children }: { id: BoardComponentId; children: ReactNode }) {
-  const hidden = useComponentStore((state) => state.hiddenComponentIds.includes(id));
+  const hiddenByUser = useComponentStore((state) => state.hiddenComponentIds.includes(id));
+  const hiddenBySolderView = useFreeAssemblyStore(selectSolderViewClear) && !SOLDER_VIEW_KEPT.has(id);
+  const hidden = hiddenByUser || hiddenBySolderView;
   return <group visible={!hidden} userData={{ componentVisualId: id, hidden }}>{children}</group>;
 }
 
 export function ComponentTarget({ id, position, size, disabled = false }: ComponentTargetProps) {
   const selected = useComponentStore((state) => state.selectedComponentId === id);
   const hidden = useComponentStore((state) => state.hiddenComponentIds.includes(id));
+  const solderView = useFreeAssemblyStore(selectSolderViewClear);
   const selectComponent = useComponentStore((state) => state.selectComponent);
   const [hovered, setHovered] = useState(false);
 
@@ -28,7 +34,7 @@ export function ComponentTarget({ id, position, size, disabled = false }: Compon
     selectComponent(id);
   };
 
-  if (hidden || disabled) return null;
+  if (hidden || disabled || solderView) return null;
 
   return (
     <mesh
@@ -44,7 +50,7 @@ export function ComponentTarget({ id, position, size, disabled = false }: Compon
       onPointerOut={(event) => {
         event.stopPropagation();
         setHovered(false);
-        if (!useLessonStore.getState().draggingPart) document.body.style.cursor = "default";
+        document.body.style.cursor = "default";
       }}
     >
       <boxGeometry args={size} />

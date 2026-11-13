@@ -1,20 +1,15 @@
-import { useState } from "react";
-import { CircuitBoard, ListChecks, RotateCcw, Wrench } from "lucide-react";
+import { lazy, Suspense } from "react";
+import { CircuitBoard, ListChecks, Wrench } from "lucide-react";
 import { FreeAssembly } from "./components/FreeAssembly";
-import { QuizWorkspace } from "./components/QuizWorkspace";
-import { useFreeAssemblyStore } from "./store/free-assembly-store";
+import { WorkspaceLoading } from "./components/WorkspaceLoading";
+import { useWorkspaceStore } from "./store/workspace-store";
 import "./App.css";
 
-type Workspace = "free" | "quiz";
+const QuizWorkspace = lazy(() => import("./components/QuizWorkspace").then((module) => ({ default: module.QuizWorkspace })));
 
 export default function App() {
-  const [workspace, setWorkspace] = useState<Workspace>("free");
-  const resetFreeAssembly = useFreeAssemblyStore((state) => state.reset);
-  const freeConfiguring = useFreeAssemblyStore((state) => state.configuring);
-
-  const resetWorkspace = () => {
-    if (workspace === "free") resetFreeAssembly();
-  };
+  const workspace = useWorkspaceStore((state) => state.workspace);
+  const showWorkspace = useWorkspaceStore((state) => state.showWorkspace);
 
   return (
     <div className="app-shell">
@@ -26,42 +21,29 @@ export default function App() {
             <div className="brand-subtitle">Интерактивный курс электромонтажа</div>
           </div>
         </div>
-        <div className="header-actions">
-          {workspace === "free" && !freeConfiguring && (
-            <button
-              type="button"
-              className="icon-button"
-              onClick={resetWorkspace}
-              title="Разобрать дрон"
-              aria-label="Начать свободную сборку заново"
-            >
-              <RotateCcw size={18} />
-            </button>
-          )}
-        </div>
       </header>
 
       <nav className="workspace-switch" aria-label="Раздел приложения">
-        <button type="button" className={workspace === "free" ? "active" : ""} onClick={() => setWorkspace("free")} aria-pressed={workspace === "free"}>
+        <button type="button" className={workspace === "free" ? "active" : ""} onClick={() => showWorkspace("free")} aria-pressed={workspace === "free"}>
           <Wrench size={18} /> Свободная сборка
         </button>
-        <button type="button" className={workspace === "quiz" ? "active" : ""} onClick={() => setWorkspace("quiz")} aria-pressed={workspace === "quiz"}>
+        <button type="button" className={workspace === "quiz" ? "active" : ""} onClick={() => showWorkspace("quiz")} aria-pressed={workspace === "quiz"}>
           <ListChecks size={18} /> Самопроверка
         </button>
       </nav>
 
-      {workspace === "free" ? <FreeAssembly /> : <QuizWorkspace />}
+      {workspace === "free" ? <FreeAssembly /> : <Suspense fallback={<WorkspaceLoading />}><QuizWorkspace /></Suspense>}
 
       <footer className="app-footer">
         {workspace === "free" ? (
           <>
-            <span><Wrench size={16} /> Монтаж в любом порядке · без баллов и сценария</span>
+            <span><Wrench size={16} /> Монтаж в любом порядке · прогресс сохраняется в браузере</span>
             <span>Перед питанием проверьте полярность и КЗ · пропеллеры сняты</span>
           </>
         ) : (
           <>
-            <span><ListChecks size={16} /> Три вопроса · объяснение после каждого ответа</span>
-            <span>Можно выбрать другой стек и пройти проверку повторно</span>
+            <span><ListChecks size={16} /> Вопросы по устройству стека и типичным ошибкам сборки · объяснение после каждого ответа</span>
+            <span>Можно выбрать другой стек или темы ошибок своей сборки</span>
           </>
         )}
       </footer>

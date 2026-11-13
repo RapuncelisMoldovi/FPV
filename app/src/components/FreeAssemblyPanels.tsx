@@ -15,6 +15,7 @@ import {
   Power,
   Radio,
   RotateCcw,
+  RotateCw,
   ShieldCheck,
   TriangleAlert,
   Video,
@@ -53,10 +54,13 @@ import {
   type FlightCheckId,
   type PartStatus,
 } from "../../../features/free-assembly/free-assembly.js";
-import { getEquipmentOption } from "../config/drone-equipment";
+import { getPowerCompatibilityReason } from "../../../features/free-assembly/compatibility.js";
+import { describeBlockReason } from "../../../features/free-assembly/mistakes.js";
+import { getEquipmentOption, getPowerSpecs } from "../config/drone-equipment";
 import { getFlightStack } from "../config/flight-stacks";
 import { getOperationContext, useFreeAssemblyStore, type PanelSection } from "../store/free-assembly-store";
-import { useLessonStore } from "../store/lesson-store";
+import { focusPartCard } from "./part-card-focus";
+import { useStackStore } from "../store/stack-store";
 
 const PART_CONTENT: Record<DronePartId, { label: string; description: string; icon: ComponentType<{ size?: number }> }> = {
   "frame.bottom": { label: "Нижняя пластина", description: "Основание рамы и крепление остальных элементов", icon: Box },
@@ -106,6 +110,15 @@ export function NextStepHint() {
   const assembly = useFreeAssemblyStore((state) => state.assembly);
   const stackLayers = useFreeAssemblyStore((state) => state.stackLayers);
   const showRecommendedStep = useFreeAssemblyStore((state) => state.showRecommendedStep);
+  const isExam = useFreeAssemblyStore((state) => state.mode === "exam");
+  if (isExam) {
+    return (
+      <div className="next-step exam" data-target="">
+        <Lightbulb size={14} aria-hidden="true" />
+        <span><strong>Экзамен:</strong> подсказки следующего шага отключены, порядок сборки выбираете сами.</span>
+      </div>
+    );
+  }
   const { text, target } = getRecommendedAction(assembly, getOperationContext(stackLayers));
   return (
     <div className="next-step" data-target={target?.kind ?? ""}>
@@ -137,6 +150,7 @@ export function BuildStageTracker() {
   const assembly = useFreeAssemblyStore((state) => state.assembly);
   const stackLayers = useFreeAssemblyStore((state) => state.stackLayers);
   const setActiveSection = useFreeAssemblyStore((state) => state.setActiveSection);
+  const isExam = useFreeAssemblyStore((state) => state.mode === "exam");
   const stages = getBuildStages(assembly, getOperationContext(stackLayers));
   const current = getCurrentBuildStage(stages);
   return (
@@ -147,13 +161,15 @@ export function BuildStageTracker() {
             type="button"
             onClick={() => setActiveSection(STAGE_SECTIONS[stage.id])}
             aria-current={stage.id === current ? "step" : undefined}
-            aria-label={`Этап ${index + 1} из ${stages.length}: ${stage.label}, выполнено ${stage.done} из ${stage.total}`}
+            aria-label={isExam
+              ? `Этап ${index + 1} из ${stages.length}: ${stage.label}${stage.complete ? ", завершён" : ""}`
+              : `Этап ${index + 1} из ${stages.length}: ${stage.label}, выполнено ${stage.done} из ${stage.total}`}
             data-stage={stage.id}
             data-complete={stage.complete}
           >
             <span className="stage-index" aria-hidden="true">{stage.complete ? <Check size={12} /> : index + 1}</span>
             <span className="stage-label">{stage.label}</span>
-            <small>{stage.done}/{stage.total}</small>
+            {!isExam && <small>{stage.done}/{stage.total}</small>}
           </button>
         </li>
       ))}
@@ -172,7 +188,7 @@ export function FreePartsPanel() {
   const selectPart = useFreeAssemblyStore((state) => state.selectPart);
   const hoveredPartId = useFreeAssemblyStore((state) => state.hoveredPartId);
   const hoverPart = useFreeAssemblyStore((state) => state.hoverPart);
-  const selectedStackId = useLessonStore((state) => state.selectedStackId);
+  const selectedStackId = useStackStore((state) => state.selectedStackId);
   const stack = getFlightStack(selectedStackId);
   const installedCount = DRONE_PART_IDS.filter((id) => assembly.parts[id].installed).length;
   const [expanded, setExpanded] = useState(true);
@@ -267,7 +283,11 @@ export function FreePartsPanel() {
                       <button
                         type="button"
                         className="assembly-part-copy assembly-part-select"
-                        onClick={() => selectPart(activePartId === id ? null : id)}
+                        onClick={(event) => {
+                          const next = activePartId === id ? null : id;
+                          selectPart(next);
+                          if (next && event.detail === 0) focusPartCard();
+                        }}
                         aria-label={`Операции с деталью: ${content.label}`}
                         aria-pressed={activePartId === id}
                       >
@@ -297,6 +317,10 @@ export function PreflightPanel() {
   const completeCheck = useFreeAssemblyStore((state) => state.completeCheck);
   const toggleFlightCheck = useFreeAssemblyStore((state) => state.toggleFlightCheck);
   const togglePower = useFreeAssemblyStore((state) => state.togglePower);
+  const confirmMotorDirection = useFreeAssemblyStore((state) => state.confirmMotorDirection);
+  const mode = useFreeAssemblyStore((state) => state.mode);
+  const equipment = useFreeAssemblyStore((state) => state.equipment);
+  const compatibilityReason = getPowerCompatibilityReason(getPowerSpecs(equipment));
   const missing = getMissingDroneParts(assembly).filter((id) => !isPropellerPartId(id));
   const propellersOn = anyPropellerInstalled(assembly);
   const propellersSecured = arePropellersSecured(assembly);
@@ -371,11 +395,30 @@ export function PreflightPanel() {
             <span><strong>КЗ и первое включение</strong><small>Мультиметр проверен, дымник подготовлен</small></span>
             {assembly.continuityChecked && <Check size={17} />}
           </button>
+          {assembly.poweredOn && (
+            <button
+              type="button"
+              className={assembly.powerTested ? "preflight-check complete" : "preflight-check"}
+              onClick={confirmMotorDirection}
+              disabled={assembly.powerTested}
+              aria-pressed={assembly.powerTested}
+              data-motor-direction-check
+            >
+              <RotateCw size={18} />
+              <span>
+                <strong>Направление вращения моторов сверено</strong>
+                <small>Без пропеллеров по очереди раскрутите моторы и сравните со схемой. Неверное направление меняют в настройках ESC сейчас: с винтами дрон перевернётся на взлёте.</small>
+              </span>
+              {assembly.powerTested && <Check size={17} />}
+            </button>
+          )}
         </div>
       )}
 
       <p className="preflight-readiness" aria-live="polite">
-        {assembly.poweredOn
+        {assembly.poweredOn && !assembly.powerTested
+          ? "Аккумулятор подключён. Сверьте направление вращения моторов, затем отключите аккумулятор."
+          : assembly.poweredOn
           ? "Пробное включение выполнено. Отключите аккумулятор перед установкой пропеллеров или демонтажем."
           : propellersOn && !propellersSecured
             ? `Осталось установить пропеллеров и затянуть гаек: ${propellersLeft}.`
@@ -394,9 +437,11 @@ export function PreflightPanel() {
                       : !isFrameClosed(assembly)
                         ? "Установите крепёж верхней пластины в её карточке."
                         : powerSafetyReason
-                          ? powerSafetyReason
+                          ? describeBlockReason(powerSafetyReason, mode)
                           : assembly.powerTested
                         ? "Пробное включение выполнено, аккумулятор отключён. Теперь установите пропеллеры."
+                        : ready && compatibilityReason
+                          ? describeBlockReason(compatibilityReason, mode)
                         : ready
                           ? "Сборка, укладка и проверки завершены. Можно выполнять пробное включение."
                           : "Все узлы и провода подключены. Выполните обе электрические проверки."}

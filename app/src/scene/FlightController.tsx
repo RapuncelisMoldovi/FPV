@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { useFrame, type ThreeEvent } from "@react-three/fiber";
+import { useFrame } from "@react-three/fiber";
 import {
   CanvasTexture,
   DoubleSide,
@@ -11,17 +11,11 @@ import {
   SRGBColorSpace,
 } from "three";
 import { getFlightStack, type BoardEdge, type FlightStackDefinition, type Point3 } from "../config/flight-stacks";
-import { useLessonStore } from "../store/lesson-store";
+import { selectSolderViewClear, useFreeAssemblyStore } from "../store/free-assembly-store";
+import { useStackStore } from "../store/stack-store";
 import { MOUNT_HOLES } from "./flight-controller-layout";
 import { EscBoard } from "./EscBoard";
 import { ComponentTarget, ComponentVisual } from "./ComponentTarget";
-
-export interface FlightControllerDrag {
-  onPointerDown: (event: ThreeEvent<PointerEvent>) => void;
-  onPointerUp: (event: ThreeEvent<PointerEvent>) => void;
-  onPointerOver: () => void;
-  onPointerOut: () => void;
-}
 
 export interface StackLayerPointerHandlers {
   onPointerOver: () => void;
@@ -345,10 +339,8 @@ function VariantDetails({ config }: { config: FlightStackDefinition }) {
 }
 
 interface FlightControllerProps {
-  drag?: FlightControllerDrag;
-  position?: Point3;
+  position: Point3;
   scale?: number;
-  interactive?: boolean;
   upperOffset?: Point3;
   lowerOffset?: Point3;
   componentsDisabled?: boolean;
@@ -361,10 +353,8 @@ interface FlightControllerProps {
 }
 
 export function FlightController({
-  drag,
-  position: positionOverride,
+  position,
   scale = 1,
-  interactive = true,
   upperOffset = [0, 0, 0],
   lowerOffset = [0, 0, 0],
   componentsDisabled = false,
@@ -373,13 +363,8 @@ export function FlightController({
   layers = "both",
   paired = true,
 }: FlightControllerProps) {
-  const storePosition = useLessonStore((state) => state.boardPosition);
-  const storeFixed = useLessonStore((state) => state.lesson.boardFixed);
-  const storeBridge = useLessonStore((state) => state.simulation.bridgeDetected);
-  const position = positionOverride ?? storePosition;
-  const fixed = interactive ? storeFixed : false;
-  const bridge = interactive ? storeBridge : false;
-  const selectedStackId = useLessonStore((state) => state.selectedStackId);
+  const selectedStackId = useStackStore((state) => state.selectedStackId);
+  const solderView = useFreeAssemblyStore(selectSolderViewClear);
   const config = getFlightStack(selectedStackId);
   const pads = useMemo(() => createPads(config), [config]);
   const geometry = useMemo(() => createBoardGeometry(config.variant), [config.variant]);
@@ -389,52 +374,38 @@ export function FlightController({
     silkscreen.dispose();
   }, [geometry, silkscreen]);
 
-  const storeStackAssembly = useLessonStore((state) => state.stackAssembly);
-  const stackAssembly = interactive ? storeStackAssembly : "ASSEMBLED";
   const freelySeparated = [...upperOffset, ...lowerOffset].some((value) => value !== 0);
-  const lessonStep = useLessonStore((state) => state.lesson.step);
-  const dispatchStackAssembly = useLessonStore((state) => state.dispatchStackAssembly);
   const fcGroup = useRef<Group>(null);
   const reducedMotion = useMemo(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches, []);
-  const canRemoveFc = interactive && stackAssembly === "CABLE_REMOVED" && (lessonStep === "S00" || lessonStep === "S12");
   const gyroPosition: Point3 = config.variant === "holybro" ? [-0.82, 0.125, -0.55] : [0.78, 0.125, 0.72];
 
   useFrame((_, delta) => {
     if (!fcGroup.current) return;
-    const target: Point3 = stackAssembly === "FC_REMOVED" ? [0.85, 1.7, 0.25] : upperOffset;
+    const [x, y, z] = upperOffset;
     if (reducedMotion) {
-      fcGroup.current.position.set(target[0], target[1], target[2]);
+      fcGroup.current.position.set(x, y, z);
       return;
     }
-    fcGroup.current.position.x = MathUtils.damp(fcGroup.current.position.x, target[0], 8, delta);
-    fcGroup.current.position.y = MathUtils.damp(fcGroup.current.position.y, target[1], 8, delta);
-    fcGroup.current.position.z = MathUtils.damp(fcGroup.current.position.z, target[2], 8, delta);
+    fcGroup.current.position.x = MathUtils.damp(fcGroup.current.position.x, x, 8, delta);
+    fcGroup.current.position.y = MathUtils.damp(fcGroup.current.position.y, y, 8, delta);
+    fcGroup.current.position.z = MathUtils.damp(fcGroup.current.position.z, z, 8, delta);
   });
 
   return (
-    <group position={position} scale={scale} {...(interactive && drag ? drag : {})}>
+    <group position={position} scale={scale}>
       {layers !== "fc" && <EscBoard
         config={config}
-        interactive={interactive}
         offsetX={lowerOffset[0]}
         offsetY={lowerOffset[1]}
         offsetZ={lowerOffset[2]}
-        separated={!interactive && (freelySeparated || !paired)}
-        targetsDisabled={interactive ? stackAssembly !== "FC_REMOVED" : !freelySeparated && paired}
+        separated={freelySeparated || !paired}
+        targetsDisabled={!freelySeparated && paired}
         layerDrag={lowerLayerDrag}
       />}
       {layers !== "esc" && <group
         ref={fcGroup}
         userData={{ stackLayer: "upper" }}
-        onClick={(event) => {
-          if (!canRemoveFc) return;
-          event.stopPropagation();
-          dispatchStackAssembly({ type: "REMOVE_FC" });
-        }}
-        onPointerOver={() => {
-          if (canRemoveFc) document.body.style.cursor = "pointer";
-          layerDrag?.onPointerOver();
-        }}
+        onPointerOver={layerDrag?.onPointerOver}
         onPointerOut={layerDrag?.onPointerOut}
       >
       <mesh geometry={geometry} position={[0, -0.05, 0]} castShadow receiveShadow>
@@ -453,7 +424,7 @@ export function FlightController({
       ))}
 
       <ComponentVisual id="pads">{pads.map((pad, index) => <SolderPad key={`${pad.edge}-${index}`} pad={pad} />)}</ComponentVisual>
-      <PassiveComponents />
+      {!solderView && <PassiveComponents />}
       <ComponentVisual id="mcu"><QfpChip position={config.mcuPosition} size={config.mcuSize} pins={16} marking={config.mcu.replace("STM32", "STM32\n")} /></ComponentVisual>
       <ComponentVisual id="gyro"><QfpChip position={gyroPosition} size={0.4} pins={5} marking={config.gyro.replace("P", "\nP")} /></ComponentVisual>
       <VariantDetails config={config} />
@@ -483,22 +454,18 @@ export function FlightController({
           disabled={componentsDisabled}
         />
         <ComponentTarget id="pads" position={[config.videoPad.x, 0.14, config.videoPad.z]} size={[0.36, 0.24, 0.36]} disabled={componentsDisabled} />
-        {config.connectors.map((connector, index) => {
-          const cableInteraction = interactive && connector.pins === 8 && stackAssembly === "ASSEMBLED" && (lessonStep === "S00" || lessonStep === "S12");
-          if (cableInteraction) return null;
-          return (
-            <ComponentTarget
-              key={`connector-target-${index}`}
-              id="connectors"
-              position={[connector.position[0], connector.position[1] + 0.04, connector.position[2]]}
-              size={connector.rotation ? [0.56, 0.44, connector.width + 0.18] : [connector.width + 0.18, 0.44, 0.56]}
-              disabled={componentsDisabled}
-            />
-          );
-        })}
+        {config.connectors.map((connector, index) => (
+          <ComponentTarget
+            key={`connector-target-${index}`}
+            id="connectors"
+            position={[connector.position[0], connector.position[1] + 0.04, connector.position[2]]}
+            size={connector.rotation ? [0.56, 0.44, connector.width + 0.18] : [connector.width + 0.18, 0.44, 0.56]}
+            disabled={componentsDisabled}
+          />
+        ))}
       </>
 
-      {[
+      {!solderView && [
         { z: -0.82, color: "#d95745" },
         { z: -0.65, color: "#c8f57a" },
         { z: -0.48, color: "#5e92d8" },
@@ -508,19 +475,6 @@ export function FlightController({
           <meshStandardMaterial color={color} emissive={color} emissiveIntensity={0.35} />
         </mesh>
       ))}
-
-      {fixed && (
-        <group>
-          <mesh position={[-2.08, 0.16, -0.25]} castShadow><boxGeometry args={[0.25, 0.36, 1.05]} /><meshStandardMaterial color="#6d7d76" metalness={0.55} roughness={0.35} /></mesh>
-          <mesh position={[2.08, 0.16, -0.25]} castShadow><boxGeometry args={[0.25, 0.36, 1.05]} /><meshStandardMaterial color="#6d7d76" metalness={0.55} roughness={0.35} /></mesh>
-        </group>
-      )}
-      {bridge && (
-        <mesh position={[config.videoPad.x + (config.videoPad.edge === "left" ? -0.12 : config.videoPad.edge === "right" ? 0.12 : 0), 0.12, config.videoPad.z]}>
-          <boxGeometry args={[0.38, 0.08, 0.13]} />
-          <meshStandardMaterial color="#d4dfda" metalness={0.85} roughness={0.22} />
-        </mesh>
-      )}
       </group>}
     </group>
   );

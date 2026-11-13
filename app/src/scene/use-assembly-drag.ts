@@ -18,6 +18,7 @@ export interface ClientPoint {
 
 export interface AssemblyDragState {
   id: DronePartId;
+  /** Where the part was lifted; the live position during a drag is only in dragRef. */
   position: Point3;
   offsetX: number;
   offsetZ: number;
@@ -63,7 +64,10 @@ export function useAssemblyDrag(onDrop: (id: DronePartId, point: TablePoint) => 
       if (!current) return;
       if (!current.moved && Math.hypot(client.x - current.start.x, client.y - current.start.y) < DRAG_START_THRESHOLD_PX) return;
       const { x, z } = clampToAssemblyTable({ x: point.x + current.offsetX, z: point.z + current.offsetZ });
-      update({ ...current, moved: true, position: [x, current.position[1], z] });
+      const next: AssemblyDragState = { ...current, moved: true, position: [x, current.position[1], z] };
+      // Re-rendering the scene on every pointer move costs a whole frame; the lifted part follows dragRef in useFrame instead.
+      if (current.moved) dragRef.current = next;
+      else update(next);
     },
     onEnd: () => {
       const current = dragRef.current;

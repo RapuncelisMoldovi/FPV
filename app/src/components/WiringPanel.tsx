@@ -1,4 +1,4 @@
-import { Cable, Check, CircleHelp, Flame, Shrink } from "lucide-react";
+import { Cable, Check, CircleHelp, Flame, Network, Shrink } from "lucide-react";
 import { useMemo, useState } from "react";
 import { getFlightStack } from "../config/flight-stacks";
 import {
@@ -12,19 +12,20 @@ import {
   droneTargetKey,
   getDroneTargetLabel,
   getDroneWireDefinitions,
-  getEscConnectionTargets,
-  getFcConnectionTargets,
+  getSolderedConnections,
+  getWireTargetChoices,
   WIRING_PART_LABELS,
   type SolderablePartId,
 } from "../config/drone-wiring";
 import { useFreeAssemblyStore } from "../store/free-assembly-store";
-import { useLessonStore } from "../store/lesson-store";
+import { useStackStore } from "../store/stack-store";
 
 const PART_ORDER: SolderablePartId[] = ["motors", "camera", "vtx", "receiver", "capacitor", "xt60"];
 
 export function WiringPanel() {
-  const [partId, setPartId] = useState<SolderablePartId>("camera");
-  const selectedStackId = useLessonStore((state) => state.selectedStackId);
+  const partId = useFreeAssemblyStore((state) => state.wiringPartId);
+  const setWiringPartId = useFreeAssemblyStore((state) => state.setWiringPartId);
+  const selectedStackId = useStackStore((state) => state.selectedStackId);
   const assembly = useFreeAssemblyStore((state) => state.assembly);
   const selectedWireId = useFreeAssemblyStore((state) => state.selectedWireId);
   const pendingTarget = useFreeAssemblyStore((state) => state.pendingTarget);
@@ -42,10 +43,15 @@ export function WiringPanel() {
   const wires = useMemo(() => getDroneWireDefinitions(config), [config]);
   const selectedWire = wires.find((wire) => wire.id === selectedWireId) ?? null;
   const partWires = wires.filter((wire) => wire.partId === partId && isDroneWireOwnerInstalled(assembly, wire.id));
-  const targets = selectedWire?.target.board === "esc" ? getEscConnectionTargets() : getFcConnectionTargets(config);
+  const mode = useFreeAssemblyStore((state) => state.mode);
+  const isExam = mode === "exam";
+  const targets = selectedWire ? getWireTargetChoices(config, selectedWire, !isExam) : [];
   const solderedCount = wires.filter((wire) => assembly.solderedWires[wire.id]).length;
   const routedCount = wires.filter((wire) => isWireRouted(assembly, wire.id)).length;
   const selectedSoldered = selectedWire ? Boolean(assembly.solderedWires[selectedWire.id]) : false;
+  const partConnections = getSolderedConnections(config, assembly.solderedWires, partId);
+  const schemeVisible = useFreeAssemblyStore((state) => state.schemeVisible);
+  const toggleScheme = useFreeAssemblyStore((state) => state.toggleScheme);
 
   return (
     <section className="panel wiring-panel" aria-labelledby="wiring-title" data-soldered-count={solderedCount} data-routed-count={routedCount}>
@@ -61,10 +67,7 @@ export function WiringPanel() {
           <select
             aria-label="Узел для подключения проводов"
             value={partId}
-            onChange={(event) => {
-              setPartId(event.target.value as SolderablePartId);
-              selectWire(null);
-            }}
+            onChange={(event) => setWiringPartId(event.target.value as SolderablePartId)}
           >
             {PART_ORDER.map((id) => {
               const available = id === "xt60"
@@ -165,7 +168,7 @@ export function WiringPanel() {
         <div className="wire-connection-workspace" data-selected-wire={selectedWire.id}>
           <div className="wire-signal-heading">
             <span className="wire-color" style={{ backgroundColor: selectedWire.color }} />
-            <div><strong>{selectedWire.signal}</strong><small>{selectedWire.target.board === "fc" ? "Верхняя плата FC" : "Нижняя плата ESC"}</small></div>
+            <div><strong>{selectedWire.signal}</strong>{!isExam && <small>{selectedWire.target.board === "fc" ? "Верхняя плата FC" : "Нижняя плата ESC"}</small>}</div>
             {selectedSoldered && <Check size={18} aria-label="Припаяно" />}
           </div>
           <p className="wire-purpose"><CircleHelp size={15} /> <span>{selectedWire.purpose}</span></p>
@@ -184,7 +187,7 @@ export function WiringPanel() {
               {targets.map((target) => <option key={droneTargetKey(target)} value={droneTargetKey(target)}>{getDroneTargetLabel(target)}</option>)}
             </select>
           </label>
-          <p className="wire-scene-hint"><Cable size={14} /> Площадку также можно кликнуть прямо на 3D-плате.</p>
+          <p className="wire-scene-hint"><Cable size={14} /> Наведите на площадку в сцене, чтобы прочитать маркировку, и кликните её.</p>
           <button type="button" className="primary-action solder-wire-action" onClick={solderSelectedWire} disabled={selectedSoldered}>
             <Flame size={18} /> {selectedSoldered ? "Провод припаян" : `Припаять ${selectedWire.signal}`}
           </button>
@@ -194,6 +197,29 @@ export function WiringPanel() {
       )}
 
       {feedback && <p className={`wiring-feedback ${feedback.type}`} role="status">{feedback.text}</p>}
+
+      {partConnections.length > 0 && (
+        <div className="soldered-connections" aria-label={`Припаяно: ${WIRING_PART_LABELS[partId]}`}>
+          <span className="wire-step-label">Припаяно — {WIRING_PART_LABELS[partId]}</span>
+          <ul>
+            {partConnections.map(({ wire, targetLabel }) => (
+              <li key={wire.id} data-soldered-wire={wire.id}>
+                <span className="wire-color" style={{ backgroundColor: wire.color }} />
+                <span><strong>{wire.signal} → {targetLabel}</strong><small>{wire.purpose}</small></span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <button
+        type="button"
+        className={schemeVisible ? "secondary-action scheme-toggle complete" : "secondary-action scheme-toggle"}
+        onClick={toggleScheme}
+        aria-pressed={schemeVisible}
+        disabled={solderedCount === 0}
+      >
+        <Network size={16} /> {schemeVisible ? "Скрыть схему на плате" : `Схема: подписать все пайки (${solderedCount})`}
+      </button>
     </section>
   );
 }

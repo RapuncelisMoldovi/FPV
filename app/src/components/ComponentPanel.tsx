@@ -1,10 +1,10 @@
 import { Eye, EyeOff, X } from "lucide-react";
 import { getBoardComponent } from "../config/board-components";
 import { useComponentStore } from "../store/component-store";
-import { useLessonStore } from "../store/lesson-store";
+import { useStackStore } from "../store/stack-store";
 
 export function ComponentPanel() {
-  const selectedStackId = useLessonStore((state) => state.selectedStackId);
+  const selectedStackId = useStackStore((state) => state.selectedStackId);
   const selectedComponentId = useComponentStore((state) => state.selectedComponentId);
   const selectComponent = useComponentStore((state) => state.selectComponent);
   const hiddenComponentIds = useComponentStore((state) => state.hiddenComponentIds);

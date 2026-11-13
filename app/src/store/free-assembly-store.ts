@@ -3,6 +3,7 @@ import {
   applyPartOperation,
   choosePartOption,
   completeDroneCheck,
+  confirmMotorDirection,
   createFlightChecks,
   createFreeAssemblyState,
   createWiringState,
@@ -15,21 +16,26 @@ import {
   getDefaultPropellerMount,
   getPartOperation,
   getRecommendedAction,
-  getHarnessBlockReason,
   getHarnessRoute,
+  getHarnessRouteBlockReason,
   getHarnessTieBlockReason,
   getPowerLeadBlockReason,
+  getStackLayerMoveBlockReason,
+  getWireSolderBlockReason,
   getWrongMountDropReason,
+  getXt60LeadBlockReason,
   insulateCapacitor,
   insulateXt60,
+  isDroneFlightReady,
   isDroneWireOwnerInstalled,
   isMotorPartId,
   isPropellerPartId,
   resolvePropellerDrop,
   resolveDronePartDrop,
   isStackInstalled,
-  isStackSecured,
   HARNESS_LABELS,
+  XT60_CONTACT_LABELS,
+  XT60_LEAD_LABELS,
   setDronePartInstalled,
   setDronePartLocked,
   setHarnessRoute,
@@ -53,23 +59,48 @@ import {
   getDroneTargetLabel,
   getDroneWireDefinitions,
   type DroneConnectionTarget,
+  type SolderablePartId,
 } from "../config/drone-wiring";
 import { getFlightStack, type Point3 } from "../config/flight-stacks";
+import { getPowerCompatibilityReason } from "../../../features/free-assembly/compatibility.js";
 import {
   createDefaultEquipment,
   getEquipmentOption,
+  getPowerSpecs,
   type EquipmentCategoryId,
   type EquipmentSelection,
 } from "../config/drone-equipment";
-import { useLessonStore } from "./lesson-store";
+import { popHistory, pushHistory } from "../../../features/free-assembly/history.js";
+import {
+  createAssemblyTimer,
+  describeBlockReason,
+  finishAssemblyTimer,
+  pauseAssemblyTimer,
+  readAssemblyTimer,
+  recordMistake,
+  resumeAssemblyTimer,
+  startAssemblyTimer,
+  type AssemblyMode,
+  type AssemblyTimer,
+  type BlockReason,
+  type MistakeEntry,
+} from "../../../features/free-assembly/mistakes.js";
+import { useStackStore } from "./stack-store";
+import {
+  loadSession,
+  saveSession,
+  type PanelSection,
+  type StackLayer,
+  type StackLayerOffsets,
+} from "./free-assembly-session";
 
-export type StackLayer = "upper" | "lower";
-export interface StackLayerOffsets {
-  upper: Point3;
-  lower: Point3;
+export { PANEL_SECTIONS, type PanelSection, type StackLayer, type StackLayerOffsets } from "./free-assembly-session";
+
+/** What one undo step puts back: the drone and where the stack boards stand. */
+export interface AssemblySnapshot {
+  assembly: FreeAssemblyState;
+  stackLayers: StackLayerOffsets;
 }
-export const PANEL_SECTIONS = ["parts", "wiring", "harness", "launch"] as const;
-export type PanelSection = (typeof PANEL_SECTIONS)[number];
 
 /** Reason a part was refused, kept for its card after the transient message is gone. */
 export interface PartRejection {
@@ -86,6 +117,11 @@ export interface WiringFeedback {
 
 const DOCKED_LAYERS: StackLayerOffsets = { upper: [0, 0, 0], lower: [0, 0, 0] };
 export const areStackLayersDocked = (layers: StackLayerOffsets) => [...layers.upper, ...layers.lower].every((value) => value === 0);
+
+/** The clean soldering view is on only while a fastened stack is being wired. */
+export function selectSolderViewClear(state: { solderFocus: boolean; activeSection: PanelSection; assembly: FreeAssemblyState; stackLayers: StackLayerOffsets }): boolean {
+  return state.solderFocus && state.activeSection === "wiring" && isStackInstalled(state.assembly) && areStackLayersDocked(state.stackLayers);
+}
 export const getOperationContext = (layers: StackLayerOffsets): PartOperationContext => ({ stackDocked: areStackLayersDocked(layers) });
 
 function describePartOperation(kind: PartOperationKind, id: DronePartId, aligned: boolean): string {
@@ -124,6 +160,9 @@ interface FreeAssemblyStore {
   equipment: EquipmentSelection;
   configuring: boolean;
   selectedWireId: string | null;
+  /** Node chosen in the wiring panel. Its installed part stays visible in the clean soldering view. */
+  wiringPartId: SolderablePartId;
+  setWiringPartId: (id: SolderablePartId) => void;
   pendingTarget: DroneConnectionTarget | null;
   wiringFeedback: WiringFeedback | null;
   assemblyFeedback: WiringFeedback | null;
@@ -161,6 +200,12 @@ interface FreeAssemblyStore {
   /** The installed top plate is hidden for inspection; it stays mounted. */
   topPlateHidden: boolean;
   toggleTopPlateHidden: () => void;
+  /** Preference for the clean soldering view. Applied only while the wiring section has a docked stack. */
+  solderFocus: boolean;
+  toggleSolderFocus: () => void;
+  /** Labels every soldered pad in the scene with its signal. */
+  schemeVisible: boolean;
+  toggleScheme: () => void;
   fitXt60Heatshrink: () => void;
   solderXt60Lead: (lead: Polarity, contact: Polarity) => void;
   insulateXt60: () => void;
@@ -169,342 +214,592 @@ interface FreeAssemblyStore {
   completeCheck: (check: DroneSafetyCheck) => void;
   toggleFlightCheck: (check: FlightCheckId) => void;
   togglePower: () => void;
+  confirmMotorDirection: () => void;
   setStackLayerPosition: (layer: StackLayer, value: Point3) => void;
   separateStackLayers: () => void;
   dockStackLayers: () => void;
   reset: () => void;
   resetWiring: () => void;
   resetElectricalState: () => void;
+  /** Steps that undo can return to, oldest first. */
+  history: AssemblySnapshot[];
+  /** State before a continuous gesture began; the gesture becomes one undo step when it ends. */
+  historyGroup: AssemblySnapshot | null;
+  beginHistoryGroup: () => void;
+  endHistoryGroup: () => void;
+  undo: () => void;
+  /** The stack model changed: its pads differ, so the wiring starts over. */
+  changeStack: () => void;
+  /** Training or exam; chosen with the equipment and fixed for the whole build. */
+  mode: AssemblyMode;
+  setMode: (mode: AssemblyMode) => void;
+  /** Refused actions of this build; undo leaves them in place. */
+  mistakes: MistakeEntry[];
+  /** Last refusal, so pressing the same blocked button again is not counted twice. */
+  lastRefusal: { key: string; assembly: FreeAssemblyState } | null;
+  timer: AssemblyTimer;
+  pauseTimer: () => void;
+  resumeTimer: () => void;
+  summaryDismissed: boolean;
+  dismissSummary: () => void;
 }
 
-export const useFreeAssemblyStore = create<FreeAssemblyStore>()((set, get) => ({
-  assembly: createFreeAssemblyState(),
-  stackLayers: DOCKED_LAYERS,
-  equipment: createDefaultEquipment(),
-  configuring: true,
-  selectedWireId: null,
-  pendingTarget: null,
-  wiringFeedback: null,
-  assemblyFeedback: null,
-  activePartId: null,
-  activeHarnessId: null,
-  harnessFeedback: null,
-  topPlateHidden: false,
-  selectPart: (id) => set({ activePartId: id, partRejection: null }),
-  partRejection: null,
-  dismissAssemblyFeedback: () => { if (get().assemblyFeedback) set({ assemblyFeedback: null }); },
-  activeSection: "parts",
-  setActiveSection: (section) => set({ activeSection: section }),
-  hoveredPartId: null,
-  hoverPart: (id) => { if (get().hoveredPartId !== id) set({ hoveredPartId: id }); },
-  showRecommendedStep: () => {
+const savedSession = loadSession();
+if (savedSession) useStackStore.setState({ selectedStackId: savedSession.stackId });
+
+function takeSnapshot(state: Pick<FreeAssemblyStore, "assembly" | "stackLayers">): AssemblySnapshot {
+  return { assembly: state.assembly, stackLayers: state.stackLayers };
+}
+
+/** The clock starts with the first change to the drone and stops once it is ready to fly. */
+function advanceTimer(timer: AssemblyTimer, assembly: FreeAssemblyState, now: number): AssemblyTimer {
+  if (timer.finished) return timer;
+  return isDroneFlightReady(assembly) ? finishAssemblyTimer(timer, now) : startAssemblyTimer(timer, now);
+}
+
+const NEW_BUILD_JOURNAL = { mistakes: [], lastRefusal: null, timer: createAssemblyTimer(), summaryDismissed: false } satisfies Partial<FreeAssemblyStore>;
+
+export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) => {
+  /** Records the previous drone as an undo step whenever an action changes it, and keeps the build clock going. */
+  const set = (partial: Partial<FreeAssemblyStore>) => {
+    const previous = get();
+    rawSet(partial);
+    const next = get();
+    if (next.assembly === previous.assembly && next.stackLayers === previous.stackLayers) return;
+    if (!("timer" in partial)) {
+      const timer = advanceTimer(next.timer, next.assembly, Date.now());
+      if (timer !== next.timer) rawSet({ timer });
+    }
+    if ("history" in partial || previous.historyGroup) return;
+    rawSet({ history: pushHistory(previous.history, takeSnapshot(previous)) });
+  };
+
+  /** Text of a refusal for the current mode, plus the journal with the mistake logged once. */
+  const refuse = (reason: BlockReason, subject: string): { text: string; journal: Pick<FreeAssemblyStore, "mistakes" | "lastRefusal"> } => {
     const state = get();
-    const { target } = getRecommendedAction(state.assembly, getOperationContext(state.stackLayers));
-    if (!target) return;
-    if (target.kind === "part") set({ activeSection: "parts", activePartId: target.partId, partRejection: null });
-    else if (target.kind === "harness") set({ activeSection: "harness", activeHarnessId: target.harnessId, harnessFeedback: null });
-    else set({ activeSection: target.kind });
-  },
-  runPartOperation: (id) => {
-    const state = get();
-    const context = getOperationContext(state.stackLayers);
-    const operation = getPartOperation(state.assembly, id, context);
-    if (!operation.action) return;
-    const assembly = applyPartOperation(state.assembly, id, operation.action.kind, context);
-    if (assembly === state.assembly) {
-      set({ assemblyFeedback: { type: "error", text: operation.blockReason ?? "Операция сейчас недоступна." } });
+    const key = `${reason.type}|${subject}|${reason.problem}`;
+    const repeated = state.lastRefusal?.key === key && state.lastRefusal.assembly === state.assembly;
+    const mistakes = repeated ? state.mistakes : recordMistake(state.mistakes, reason, subject, readAssemblyTimer(state.timer, Date.now()));
+    return { text: describeBlockReason(reason, state.mode), journal: { mistakes, lastRefusal: { key, assembly: state.assembly } } };
+  };
+
+  const refuseWiring = (reason: BlockReason | null, subject: string, fallback: string) => {
+    if (!reason) {
+      set({ wiringFeedback: { type: "error", text: fallback } });
       return;
     }
-    const next = getPartOperation(assembly, id, context);
-    set({
-      assembly,
-      partRejection: null,
-      activePartId: next.pending ? id : null,
-      assemblyFeedback: operation.action.kind === "fasten" && next.pending && next.blockReason
-        ? { type: "error", text: next.blockReason }
-        : { type: "success", text: describePartOperation(operation.action.kind, id, assembly.parts[id].orientation === 0) },
-    });
-  },
-  choosePartOption: (id, optionId) => {
-    const state = get();
-    const assembly = choosePartOption(state.assembly, id, optionId);
-    if (assembly !== state.assembly) set({ assembly, assemblyFeedback: null });
-  },
-  dropPart: (id, point) => {
-    const state = get();
-    if (isPropellerPartId(id)) {
-      const motorId = resolvePropellerDrop(point);
-      state.setPartInstalled(id, motorId !== null, motorId ?? undefined);
-      return;
-    }
-    if (resolveDronePartDrop(id, point)) {
-      state.setPartInstalled(id, true);
-      return;
-    }
-    const wrongMount = getWrongMountDropReason(state.assembly, id, point);
-    if (wrongMount) set({ assemblyFeedback: { type: "error", text: wrongMount } });
-    else state.setPartInstalled(id, false);
-  },
-  setEquipment: (category, id) => {
-    const option = getEquipmentOption(category, id);
-    set({ equipment: { ...get().equipment, [category]: option.id } });
-  },
-  startAssembly: () => set({
-    assembly: createFreeAssemblyState(),
-    stackLayers: DOCKED_LAYERS,
-    configuring: false,
-    selectedWireId: null,
-    pendingTarget: null,
-    wiringFeedback: null,
-    assemblyFeedback: null,
-    activePartId: null,
-    partRejection: null,
-    activeSection: "parts",
-    hoveredPartId: null,
-    activeHarnessId: null,
-    harnessFeedback: null,
-    topPlateHidden: false,
-  }),
-  togglePart: (id) => get().setPartInstalled(id, !get().assembly.parts[id].installed),
-  setPartInstalled: (id, installed, mountId) => {
-    const state = get();
-    const mount = isPropellerPartId(id) ? mountId ?? getDefaultPropellerMount(id) : undefined;
-    const blockReason = installed
-      ? getDronePartBlockReason(state.assembly, id, mount)
-      : getDronePartRemovalBlockReason(state.assembly, id);
-    if (blockReason) {
-      // A rejected part must not take the card away from a part that still waits for its own operation.
-      const cardBusy = state.activePartId !== null && getPartOperation(state.assembly, state.activePartId).pending;
-      // Otherwise the refused part gets the card, so the reason stays readable after the message fades.
-      set({
-        assemblyFeedback: { type: "error", text: blockReason },
-        activePartId: cardBusy ? state.activePartId : id,
-        partRejection: { partId: id, text: blockReason, assembly: state.assembly },
-      });
-      return;
-    }
-    const assembly = setDronePartInstalled(state.assembly, id, installed, mount);
-    const selectedWireId = state.selectedWireId && isStackInstalled(assembly) && isDroneWireOwnerInstalled(assembly, state.selectedWireId)
-      ? state.selectedWireId
-      : null;
-    const selectionCleared = selectedWireId !== state.selectedWireId;
-    set({
-      assembly,
-      activePartId: getPartOperation(assembly, id).pending ? id : state.activePartId,
-      partRejection: assembly === state.assembly ? state.partRejection : null,
-      selectedWireId,
-      pendingTarget: selectionCleared ? null : state.pendingTarget,
-      stackLayers: installed ? state.stackLayers : {
-        upper: assembly.parts["stack.fc"].installed ? state.stackLayers.upper : DOCKED_LAYERS.upper,
-        lower: assembly.parts["stack.esc"].installed ? state.stackLayers.lower : DOCKED_LAYERS.lower,
-      },
-      wiringFeedback: selectionCleared ? null : state.wiringFeedback,
-      topPlateHidden: state.topPlateHidden && assembly.parts["frame.top"].installed,
-      assemblyFeedback: assembly === state.assembly ? null : {
-        type: "success",
-        text: installed ? `Установка: ${DRONE_PART_LABELS[id]}. Защитный замок включён.` : `Демонтаж: ${DRONE_PART_LABELS[id]}. Зависимые детали и соединения также сброшены.`,
-      },
-    });
-  },
-  togglePartLock: (id) => {
-    const state = get();
-    const part = state.assembly.parts[id];
-    if (!part.installed) return;
-    set({ assembly: setDronePartLocked(state.assembly, id, !part.locked), assemblyFeedback: null });
-  },
-  selectWire: (id) => {
-    if (!id) {
-      set({ selectedWireId: null, pendingTarget: null, wiringFeedback: null });
-      return;
-    }
-    const state = get();
-    const config = getFlightStack(useLessonStore.getState().selectedStackId);
-    const wire = getDroneWireDefinitions(config).find((item) => item.id === id);
-    if (!wire || !isStackInstalled(state.assembly) || !isDroneWireOwnerInstalled(state.assembly, id)) return;
-    set({ selectedWireId: id, pendingTarget: null, wiringFeedback: null });
-  },
-  selectWiringTarget: (target) => {
-    if (!get().selectedWireId) return;
-    set({ pendingTarget: target, wiringFeedback: null });
-  },
-  solderSelectedWire: () => {
-    const state = get();
-    if (!areStackLayersDocked(state.stackLayers) || !state.selectedWireId) return;
-    const config = getFlightStack(useLessonStore.getState().selectedStackId);
-    const wire = getDroneWireDefinitions(config).find((item) => item.id === state.selectedWireId);
-    if (!wire) return;
-    if (!isStackSecured(state.assembly)) {
-      set({ wiringFeedback: { type: "error", text: "Сначала установите крепёж стека в карточке полётного контроллера." } });
-      return;
-    }
-    if (!state.pendingTarget) {
-      set({ wiringFeedback: { type: "error", text: "Сначала выберите площадку на плате или в списке." } });
-      return;
-    }
-    if (!droneTargetsEqual(state.pendingTarget, wire.target)) {
-      set({ wiringFeedback: {
-        type: "error",
-        text: `${getDroneTargetLabel(state.pendingTarget)} не подходит для «${wire.signal}». ${wire.purpose} Правильная цель: ${getDroneTargetLabel(wire.target)}.`,
-      } });
-      return;
-    }
-    set({
-      assembly: solderDroneWire(state.assembly, wire.id),
-      pendingTarget: null,
-      wiringFeedback: { type: "success", text: `${wire.signal} припаян к ${getDroneTargetLabel(wire.target)}. Соединение можно осмотреть в 3D.` },
-    });
-  },
-  fitXt60Heatshrink: () => {
-    const state = get();
-    const assembly = fitXt60Heatshrink(state.assembly);
-    set(assembly === state.assembly
-      ? { wiringFeedback: { type: "error", text: getPowerLeadBlockReason(state.assembly, "heatshrink") ?? "Термоусадка уже надета." } }
-      : { assembly, wiringFeedback: { type: "success", text: "Термоусадка надета на оба силовых провода и сдвинута от места пайки." } });
-  },
-  solderXt60Lead: (lead, contact) => {
-    const state = get();
-    const wireName = lead === "positive" ? "Красный провод — плюс аккумулятора" : "Чёрный провод — минус аккумулятора";
-    if (lead !== contact) {
-      set({ wiringFeedback: { type: "error", text: `${wireName}: его нельзя паять на контакт «${contact === "positive" ? "+" : "−"}». Переполюсовка сожжёт ESC.` } });
-      return;
-    }
-    const assembly = solderXt60Lead(state.assembly, lead, contact);
-    if (assembly === state.assembly) {
-      set({ wiringFeedback: { type: "error", text: getPowerLeadBlockReason(state.assembly, "solder") ?? "Этот провод уже припаян к разъёму." } });
-      return;
-    }
-    set({ assembly, wiringFeedback: { type: "success", text: `${wireName} припаян к контакту «${lead === "positive" ? "+" : "−"}» разъёма XT60.` } });
-  },
-  insulateXt60: () => {
-    const state = get();
-    const assembly = insulateXt60(state.assembly);
-    set(assembly === state.assembly
-      ? { wiringFeedback: { type: "error", text: getPowerLeadBlockReason(state.assembly, "insulate") ?? "Контакты уже закрыты термоусадкой." } }
-      : { assembly, wiringFeedback: { type: "success", text: "Термоусадка усажена на контакты XT60: плюс и минус изолированы друг от друга." } });
-  },
-  desolderXt60: () => {
-    const state = get();
-    const assembly = desolderXt60(state.assembly);
-    set(assembly === state.assembly
-      ? { wiringFeedback: { type: "error", text: getPowerLeadBlockReason(state.assembly, "desolder") ?? "Провода не припаяны к разъёму." } }
-      : { assembly, wiringFeedback: { type: "success", text: "Провода отпаяны от разъёма XT60. Наденьте термоусадку и припаяйте их заново." } });
-  },
-  insulateCapacitor: () => {
-    const state = get();
-    const assembly = insulateCapacitor(state.assembly);
-    set(assembly === state.assembly
-      ? { wiringFeedback: { type: "error", text: getCapacitorInsulationBlockReason(state.assembly) ?? "Выводы уже изолированы." } }
-      : { assembly, wiringFeedback: { type: "success", text: "Выводы конденсатора изолированы: плюс и минус не замкнутся на раму." } });
-  },
-  selectHarness: (id) => set({ activeHarnessId: id, harnessFeedback: null }),
-  setHarnessRoute: (id, routeId) => {
-    const state = get();
-    const assembly = setHarnessRoute(state.assembly, id, routeId);
-    if (assembly === state.assembly) {
-      const reason = state.assembly.harnesses[id].tied
-        ? "Жгут закреплён стяжкой. Сначала срежьте стяжку."
-        : getHarnessBlockReason(state.assembly, id);
-      if (reason) set({ activeHarnessId: id, harnessFeedback: { type: "error", text: reason } });
-      return;
-    }
-    const route = getHarnessRoute(assembly, id);
-    set({
-      assembly,
-      activeHarnessId: id,
-      harnessFeedback: !route
-        ? null
-        : route.defect
-          ? { type: "error", text: route.defect }
-          : { type: "success", text: `${HARNESS_LABELS[id]} уложен без натяжения и не мешает другим узлам. Закрепите его стяжкой.` },
-    });
-  },
-  toggleHarnessTie: (id) => {
-    const state = get();
-    const tied = !state.assembly.harnesses[id].tied;
-    const assembly = setHarnessTied(state.assembly, id, tied);
-    set(assembly === state.assembly
-      ? { harnessFeedback: { type: "error", text: getHarnessTieBlockReason(state.assembly, id, tied) ?? "Операция сейчас недоступна." } }
-      : { assembly, harnessFeedback: { type: "success", text: tied ? `${HARNESS_LABELS[id]} закреплён стяжкой.` : `Стяжка срезана: ${HARNESS_LABELS[id].toLowerCase()} можно уложить заново.` } });
-  },
-  toggleTopPlateHidden: () => {
-    const state = get();
-    if (!state.assembly.parts["frame.top"].installed) return;
-    set({ topPlateHidden: !state.topPlateHidden });
-  },
-  completeCheck: (check) => {
-    if (!areStackLayersDocked(get().stackLayers)) return;
-    set({ assembly: completeDroneCheck(get().assembly, check) });
-  },
-  toggleFlightCheck: (check) => {
-    if (!areStackLayersDocked(get().stackLayers)) return;
-    set({ assembly: toggleDroneFlightCheck(get().assembly, check) });
-  },
-  togglePower: () => {
-    if (!areStackLayersDocked(get().stackLayers)) return;
-    set({ assembly: toggleDronePower(get().assembly) });
-  },
-  setStackLayerPosition: (layer, value) => {
-    const state = get();
-    if (isStackSecured(state.assembly)) {
-      set({ assemblyFeedback: { type: "error", text: "Стек закреплён. Сначала снимите крепёж стека в карточке полётного контроллера." } });
-      return;
-    }
-    const current = state.stackLayers[layer];
-    if (current.every((coordinate, index) => coordinate === value[index])) return;
-    set({
-      stackLayers: { ...state.stackLayers, [layer]: value },
-      assembly: { ...state.assembly, flightChecks: createFlightChecks(), polarityChecked: false, continuityChecked: false, powerTested: false, poweredOn: false },
-    });
-  },
-  separateStackLayers: () => {
-    const state = get();
-    if (isStackSecured(state.assembly)) {
-      set({ assemblyFeedback: { type: "error", text: "Стек закреплён. Сначала снимите крепёж стека в карточке полётного контроллера." } });
-      return;
-    }
-    set({
-      stackLayers: { upper: [0, 1.6, 0], lower: [0, 0, 0] },
-      assembly: { ...state.assembly, flightChecks: createFlightChecks(), polarityChecked: false, continuityChecked: false, powerTested: false, poweredOn: false },
-    });
-  },
-  dockStackLayers: () => {
-    if (areStackLayersDocked(get().stackLayers)) return;
-    set({
-      stackLayers: DOCKED_LAYERS,
-      assembly: { ...get().assembly, flightChecks: createFlightChecks(), polarityChecked: false, continuityChecked: false, powerTested: false, poweredOn: false },
-    });
-  },
-  reset: () => set({
-    assembly: createFreeAssemblyState(),
-    stackLayers: DOCKED_LAYERS,
-    configuring: true,
-    selectedWireId: null,
-    pendingTarget: null,
-    wiringFeedback: null,
-    assemblyFeedback: null,
-    activePartId: null,
-    partRejection: null,
-    activeSection: "parts",
-    hoveredPartId: null,
-    activeHarnessId: null,
-    harnessFeedback: null,
-    topPlateHidden: false,
-  }),
-  resetWiring: () => set({
-    assembly: {
-      ...get().assembly,
-      ...createWiringState(),
-      flightChecks: createFlightChecks(),
-      polarityChecked: false,
-      continuityChecked: false,
-      powerTested: false,
-      poweredOn: false,
+    const { text, journal } = refuse(reason, subject);
+    set({ ...journal, wiringFeedback: { type: "error", text } });
+  };
+
+  /** Refuses to slide the boards of a secured stack; true when refused. */
+  const refuseStackMove = (): boolean => {
+    const reason = getStackLayerMoveBlockReason(get().assembly);
+    if (!reason) return false;
+    const { text, journal } = refuse(reason, DRONE_PART_LABELS["stack.fc"]);
+    set({ ...journal, assemblyFeedback: { type: "error", text } });
+    return true;
+  };
+
+  return {
+    assembly: savedSession?.assembly ?? createFreeAssemblyState(),
+    stackLayers: savedSession?.stackLayers ?? DOCKED_LAYERS,
+    equipment: savedSession?.equipment ?? createDefaultEquipment(),
+    configuring: savedSession?.configuring ?? true,
+    mode: savedSession?.mode ?? "training",
+    mistakes: savedSession?.mistakes ?? [],
+    lastRefusal: null,
+    timer: savedSession?.timer ?? createAssemblyTimer(),
+    summaryDismissed: savedSession?.summaryDismissed ?? false,
+    setMode: (mode) => {
+      const state = get();
+      if (state.configuring && state.mode !== mode) set({ mode });
     },
+    pauseTimer: () => {
+      const timer = pauseAssemblyTimer(get().timer, Date.now());
+      if (timer !== get().timer) rawSet({ timer });
+    },
+    resumeTimer: () => {
+      const timer = resumeAssemblyTimer(get().timer, Date.now());
+      if (timer !== get().timer) rawSet({ timer });
+    },
+    dismissSummary: () => set({ summaryDismissed: true }),
+    history: [],
+    historyGroup: null,
     selectedWireId: null,
+    wiringPartId: "camera",
     pendingTarget: null,
     wiringFeedback: null,
-  }),
-  resetElectricalState: () => set({
-    assembly: { ...get().assembly, flightChecks: createFlightChecks(), polarityChecked: false, continuityChecked: false, powerTested: false, poweredOn: false },
-  }),
-}));
+    assemblyFeedback: null,
+    activePartId: null,
+    activeHarnessId: null,
+    harnessFeedback: null,
+    topPlateHidden: false,
+    solderFocus: false,
+    schemeVisible: false,
+    toggleScheme: () => set({ schemeVisible: !get().schemeVisible }),
+    selectPart: (id) => set({ activePartId: id, partRejection: null }),
+    partRejection: null,
+    dismissAssemblyFeedback: () => { if (get().assemblyFeedback) set({ assemblyFeedback: null }); },
+    activeSection: savedSession?.activeSection ?? "parts",
+    setActiveSection: (section) => set({ activeSection: section }),
+    hoveredPartId: null,
+    hoverPart: (id) => { if (get().hoveredPartId !== id) set({ hoveredPartId: id }); },
+    showRecommendedStep: () => {
+      const state = get();
+      const { target } = getRecommendedAction(state.assembly, getOperationContext(state.stackLayers));
+      if (!target) return;
+      if (target.kind === "part") set({ activeSection: "parts", activePartId: target.partId, partRejection: null });
+      else if (target.kind === "harness") set({ activeSection: "harness", activeHarnessId: target.harnessId, harnessFeedback: null });
+      else set({ activeSection: target.kind });
+    },
+    runPartOperation: (id) => {
+      const state = get();
+      const context = getOperationContext(state.stackLayers);
+      const operation = getPartOperation(state.assembly, id, context);
+      if (!operation.action) return;
+      const assembly = applyPartOperation(state.assembly, id, operation.action.kind, context);
+      if (assembly === state.assembly) {
+        if (!operation.blockReason) {
+          set({ assemblyFeedback: { type: "error", text: "Операция сейчас недоступна." } });
+          return;
+        }
+        const { text, journal } = refuse(operation.blockReason, DRONE_PART_LABELS[id]);
+        set({ ...journal, assemblyFeedback: { type: "error", text } });
+        return;
+      }
+      const next = getPartOperation(assembly, id, context);
+      const wrongFastening = operation.action.kind === "fasten" && next.pending ? next.blockReason : null;
+      if (wrongFastening) {
+        // The screws went in, but they are the wrong ones: the action is done and is still a mistake.
+        const { text, journal } = refuse(wrongFastening, DRONE_PART_LABELS[id]);
+        set({ ...journal, assembly, partRejection: null, activePartId: id, assemblyFeedback: { type: "error", text } });
+        return;
+      }
+      const text = state.mode === "exam" && operation.action.kind === "rotate"
+        ? `${DRONE_PART_LABELS[id]} повёрнут.`
+        : describePartOperation(operation.action.kind, id, assembly.parts[id].orientation === 0);
+      set({ assembly, partRejection: null, activePartId: next.pending ? id : null, assemblyFeedback: { type: "success", text } });
+    },
+    choosePartOption: (id, optionId) => {
+      const state = get();
+      const assembly = choosePartOption(state.assembly, id, optionId);
+      if (assembly !== state.assembly) set({ assembly, assemblyFeedback: null });
+    },
+    dropPart: (id, point) => {
+      const state = get();
+      if (isPropellerPartId(id)) {
+        const motorId = resolvePropellerDrop(point);
+        state.setPartInstalled(id, motorId !== null, motorId ?? undefined);
+        return;
+      }
+      if (resolveDronePartDrop(id, point)) {
+        state.setPartInstalled(id, true);
+        return;
+      }
+      const wrongMount = getWrongMountDropReason(state.assembly, id, point);
+      if (!wrongMount) {
+        state.setPartInstalled(id, false);
+        return;
+      }
+      const { text, journal } = refuse(wrongMount, DRONE_PART_LABELS[id]);
+      set({ ...journal, assemblyFeedback: { type: "error", text } });
+    },
+    setEquipment: (category, id) => {
+      const option = getEquipmentOption(category, id);
+      set({ equipment: { ...get().equipment, [category]: option.id } });
+    },
+    startAssembly: () => set({
+      ...NEW_BUILD_JOURNAL,
+      assembly: createFreeAssemblyState(),
+      stackLayers: DOCKED_LAYERS,
+      history: [],
+      historyGroup: null,
+      configuring: false,
+      selectedWireId: null,
+      wiringPartId: "camera",
+      pendingTarget: null,
+      wiringFeedback: null,
+      assemblyFeedback: null,
+      activePartId: null,
+      partRejection: null,
+      activeSection: "parts",
+      hoveredPartId: null,
+      activeHarnessId: null,
+      harnessFeedback: null,
+      topPlateHidden: false,
+      solderFocus: false,
+    }),
+    togglePart: (id) => get().setPartInstalled(id, !get().assembly.parts[id].installed),
+    setPartInstalled: (id, installed, mountId) => {
+      const state = get();
+      const mount = isPropellerPartId(id) ? mountId ?? getDefaultPropellerMount(id) : undefined;
+      const blockReason = installed
+        ? getDronePartBlockReason(state.assembly, id, mount)
+        : getDronePartRemovalBlockReason(state.assembly, id);
+      if (blockReason) {
+        // A rejected part must not take the card away from a part that still waits for its own operation.
+        const cardBusy = state.activePartId !== null && getPartOperation(state.assembly, state.activePartId).pending;
+        const { text, journal } = refuse(blockReason, DRONE_PART_LABELS[id]);
+        // Otherwise the refused part gets the card, so the reason stays readable after the message fades.
+        set({
+          ...journal,
+          assemblyFeedback: { type: "error", text },
+          activePartId: cardBusy ? state.activePartId : id,
+          partRejection: { partId: id, text, assembly: state.assembly },
+        });
+        return;
+      }
+      const assembly = setDronePartInstalled(state.assembly, id, installed, mount);
+      const selectedWireId = state.selectedWireId && isStackInstalled(assembly) && isDroneWireOwnerInstalled(assembly, state.selectedWireId)
+        ? state.selectedWireId
+        : null;
+      const selectionCleared = selectedWireId !== state.selectedWireId;
+      set({
+        assembly,
+        activePartId: getPartOperation(assembly, id).pending ? id : state.activePartId,
+        partRejection: assembly === state.assembly ? state.partRejection : null,
+        selectedWireId,
+        pendingTarget: selectionCleared ? null : state.pendingTarget,
+        stackLayers: installed ? state.stackLayers : {
+          upper: assembly.parts["stack.fc"].installed ? state.stackLayers.upper : DOCKED_LAYERS.upper,
+          lower: assembly.parts["stack.esc"].installed ? state.stackLayers.lower : DOCKED_LAYERS.lower,
+        },
+        wiringFeedback: selectionCleared ? null : state.wiringFeedback,
+        topPlateHidden: state.topPlateHidden && assembly.parts["frame.top"].installed,
+        assemblyFeedback: assembly === state.assembly ? null : {
+          type: "success",
+          text: installed ? `Установка: ${DRONE_PART_LABELS[id]}. Защитный замок включён.` : `Демонтаж: ${DRONE_PART_LABELS[id]}. Зависимые детали и соединения также сброшены.`,
+        },
+      });
+    },
+    togglePartLock: (id) => {
+      const state = get();
+      const part = state.assembly.parts[id];
+      if (!part.installed) return;
+      set({ assembly: setDronePartLocked(state.assembly, id, !part.locked), assemblyFeedback: null });
+    },
+    selectWire: (id) => {
+      if (!id) {
+        set({ selectedWireId: null, pendingTarget: null, wiringFeedback: null });
+        return;
+      }
+      const state = get();
+      const config = getFlightStack(useStackStore.getState().selectedStackId);
+      const wire = getDroneWireDefinitions(config).find((item) => item.id === id);
+      if (!wire || !isStackInstalled(state.assembly) || !isDroneWireOwnerInstalled(state.assembly, id)) return;
+      set({ selectedWireId: id, wiringPartId: wire.partId, pendingTarget: null, wiringFeedback: null });
+    },
+    setWiringPartId: (id) => {
+      const state = get();
+      if (state.wiringPartId === id) return;
+      set({ wiringPartId: id, selectedWireId: null, pendingTarget: null, wiringFeedback: null });
+    },
+    selectWiringTarget: (target) => {
+      if (!get().selectedWireId) return;
+      set({ pendingTarget: target, wiringFeedback: null });
+    },
+    solderSelectedWire: () => {
+      const state = get();
+      if (!areStackLayersDocked(state.stackLayers) || !state.selectedWireId) return;
+      const config = getFlightStack(useStackStore.getState().selectedStackId);
+      const wire = getDroneWireDefinitions(config).find((item) => item.id === state.selectedWireId);
+      if (!wire) return;
+      const reason = getWireSolderBlockReason(state.assembly, {
+        signal: wire.signal,
+        purpose: wire.purpose,
+        targetLabel: getDroneTargetLabel(wire.target),
+        chosenLabel: state.pendingTarget ? getDroneTargetLabel(state.pendingTarget) : null,
+        matches: state.pendingTarget !== null && droneTargetsEqual(state.pendingTarget, wire.target),
+      });
+      if (reason) {
+        const { text, journal } = refuse(reason, wire.signal);
+        set({ ...journal, wiringFeedback: { type: "error", text } });
+        return;
+      }
+      set({
+        assembly: solderDroneWire(state.assembly, wire.id),
+        pendingTarget: null,
+        wiringFeedback: { type: "success", text: `${wire.signal} припаян к ${getDroneTargetLabel(wire.target)}. Соединение можно осмотреть в 3D.` },
+      });
+    },
+    fitXt60Heatshrink: () => {
+      const state = get();
+      const assembly = fitXt60Heatshrink(state.assembly);
+      if (assembly !== state.assembly) {
+        set({ assembly, wiringFeedback: { type: "success", text: "Термоусадка надета на оба силовых провода и сдвинута от места пайки." } });
+        return;
+      }
+      refuseWiring(getPowerLeadBlockReason(state.assembly, "heatshrink"), "Разъём XT60", "Термоусадка уже надета.");
+    },
+    solderXt60Lead: (lead, contact) => {
+      const state = get();
+      const assembly = solderXt60Lead(state.assembly, lead, contact);
+      if (assembly === state.assembly) {
+        refuseWiring(getXt60LeadBlockReason(state.assembly, lead, contact), "Разъём XT60", "Этот провод уже припаян к разъёму.");
+        return;
+      }
+      set({ assembly, wiringFeedback: { type: "success", text: `${XT60_LEAD_LABELS[lead]} провод припаян к контакту «${XT60_CONTACT_LABELS[lead]}» разъёма XT60.` } });
+    },
+    insulateXt60: () => {
+      const state = get();
+      const assembly = insulateXt60(state.assembly);
+      if (assembly !== state.assembly) {
+        set({ assembly, wiringFeedback: { type: "success", text: "Термоусадка усажена на контакты XT60: плюс и минус изолированы друг от друга." } });
+        return;
+      }
+      refuseWiring(getPowerLeadBlockReason(state.assembly, "insulate"), "Разъём XT60", "Контакты уже закрыты термоусадкой.");
+    },
+    desolderXt60: () => {
+      const state = get();
+      const assembly = desolderXt60(state.assembly);
+      if (assembly !== state.assembly) {
+        set({ assembly, wiringFeedback: { type: "success", text: "Провода отпаяны от разъёма XT60. Наденьте термоусадку и припаяйте их заново." } });
+        return;
+      }
+      refuseWiring(getPowerLeadBlockReason(state.assembly, "desolder"), "Разъём XT60", "Провода не припаяны к разъёму.");
+    },
+    insulateCapacitor: () => {
+      const state = get();
+      const assembly = insulateCapacitor(state.assembly);
+      if (assembly !== state.assembly) {
+        set({ assembly, wiringFeedback: { type: "success", text: "Выводы конденсатора изолированы: плюс и минус не замкнутся на раму." } });
+        return;
+      }
+      refuseWiring(getCapacitorInsulationBlockReason(state.assembly), DRONE_PART_LABELS.capacitor, "Выводы уже изолированы.");
+    },
+    selectHarness: (id) => set({ activeHarnessId: id, harnessFeedback: null }),
+    setHarnessRoute: (id, routeId) => {
+      const state = get();
+      const assembly = setHarnessRoute(state.assembly, id, routeId);
+      if (assembly === state.assembly) {
+        const reason = getHarnessRouteBlockReason(state.assembly, id);
+        if (!reason) return;
+        const { text, journal } = refuse(reason, HARNESS_LABELS[id]);
+        set({ ...journal, activeHarnessId: id, harnessFeedback: { type: "error", text } });
+        return;
+      }
+      const route = getHarnessRoute(assembly, id);
+      if (route?.defect) {
+        const { text, journal } = refuse(route.defect, HARNESS_LABELS[id]);
+        set({ ...journal, assembly, activeHarnessId: id, harnessFeedback: { type: "error", text } });
+        return;
+      }
+      const laidText = state.mode === "exam"
+        ? `${HARNESS_LABELS[id]} уложен по выбранной трассе.`
+        : `${HARNESS_LABELS[id]} уложен без натяжения и не мешает другим узлам. Закрепите его стяжкой.`;
+      set({ assembly, activeHarnessId: id, harnessFeedback: route ? { type: "success", text: laidText } : null });
+    },
+    toggleHarnessTie: (id) => {
+      const state = get();
+      const tied = !state.assembly.harnesses[id].tied;
+      const assembly = setHarnessTied(state.assembly, id, tied);
+      if (assembly !== state.assembly) {
+        set({ assembly, harnessFeedback: { type: "success", text: tied ? `${HARNESS_LABELS[id]} закреплён стяжкой.` : `Стяжка срезана: ${HARNESS_LABELS[id].toLowerCase()} можно уложить заново.` } });
+        return;
+      }
+      const reason = getHarnessTieBlockReason(state.assembly, id, tied);
+      if (!reason) {
+        set({ harnessFeedback: { type: "error", text: "Операция сейчас недоступна." } });
+        return;
+      }
+      const { text, journal } = refuse(reason, HARNESS_LABELS[id]);
+      set({ ...journal, harnessFeedback: { type: "error", text } });
+    },
+    toggleTopPlateHidden: () => {
+      const state = get();
+      if (!state.assembly.parts["frame.top"].installed) return;
+      set({ topPlateHidden: !state.topPlateHidden });
+    },
+    toggleSolderFocus: () => {
+      const state = get();
+      const solderFocus = !state.solderFocus;
+      set({
+        solderFocus,
+        activePartId: solderFocus ? null : state.activePartId,
+        partRejection: solderFocus ? null : state.partRejection,
+        hoveredPartId: solderFocus ? null : state.hoveredPartId,
+      });
+    },
+    completeCheck: (check) => {
+      if (!areStackLayersDocked(get().stackLayers)) return;
+      set({ assembly: completeDroneCheck(get().assembly, check) });
+    },
+    toggleFlightCheck: (check) => {
+      if (!areStackLayersDocked(get().stackLayers)) return;
+      set({ assembly: toggleDroneFlightCheck(get().assembly, check) });
+    },
+    togglePower: () => {
+      const state = get();
+      if (!areStackLayersDocked(state.stackLayers)) return;
+      const compatibilityReason = state.assembly.poweredOn ? null : getPowerCompatibilityReason(getPowerSpecs(state.equipment));
+      if (compatibilityReason) {
+        const { text, journal } = refuse(compatibilityReason, DRONE_PART_LABELS.battery);
+        set({ ...journal, assemblyFeedback: { type: "error", text } });
+        return;
+      }
+      set({ assembly: toggleDronePower(state.assembly) });
+    },
+    confirmMotorDirection: () => set({ assembly: confirmMotorDirection(get().assembly) }),
+    setStackLayerPosition: (layer, value) => {
+      const state = get();
+      if (refuseStackMove()) return;
+      const current = state.stackLayers[layer];
+      if (current.every((coordinate, index) => coordinate === value[index])) return;
+      set({
+        stackLayers: { ...state.stackLayers, [layer]: value },
+        assembly: { ...state.assembly, flightChecks: createFlightChecks(), polarityChecked: false, continuityChecked: false, powerTested: false, poweredOn: false },
+      });
+    },
+    separateStackLayers: () => {
+      const state = get();
+      if (refuseStackMove()) return;
+      set({
+        stackLayers: { upper: [0, 1.6, 0], lower: [0, 0, 0] },
+        assembly: { ...state.assembly, flightChecks: createFlightChecks(), polarityChecked: false, continuityChecked: false, powerTested: false, poweredOn: false },
+      });
+    },
+    dockStackLayers: () => {
+      if (areStackLayersDocked(get().stackLayers)) return;
+      set({
+        stackLayers: DOCKED_LAYERS,
+        assembly: { ...get().assembly, flightChecks: createFlightChecks(), polarityChecked: false, continuityChecked: false, powerTested: false, poweredOn: false },
+      });
+    },
+    reset: () => set({
+      ...NEW_BUILD_JOURNAL,
+      assembly: createFreeAssemblyState(),
+      stackLayers: DOCKED_LAYERS,
+      history: [],
+      historyGroup: null,
+      configuring: true,
+      selectedWireId: null,
+      wiringPartId: "camera",
+      pendingTarget: null,
+      wiringFeedback: null,
+      assemblyFeedback: null,
+      activePartId: null,
+      partRejection: null,
+      activeSection: "parts",
+      hoveredPartId: null,
+      activeHarnessId: null,
+      harnessFeedback: null,
+      topPlateHidden: false,
+      solderFocus: false,
+    }),
+    resetWiring: () => set({
+      assembly: {
+        ...get().assembly,
+        ...createWiringState(),
+        flightChecks: createFlightChecks(),
+        polarityChecked: false,
+        continuityChecked: false,
+        powerTested: false,
+        poweredOn: false,
+      },
+      selectedWireId: null,
+      pendingTarget: null,
+      wiringFeedback: null,
+    }),
+    resetElectricalState: () => set({
+      assembly: { ...get().assembly, flightChecks: createFlightChecks(), polarityChecked: false, continuityChecked: false, powerTested: false, poweredOn: false },
+    }),
+    beginHistoryGroup: () => {
+      const state = get();
+      if (!state.historyGroup) rawSet({ historyGroup: takeSnapshot(state) });
+    },
+    endHistoryGroup: () => {
+      const state = get();
+      const group = state.historyGroup;
+      if (!group) return;
+      const changed = group.assembly !== state.assembly || group.stackLayers !== state.stackLayers;
+      rawSet({ historyGroup: null, history: changed ? pushHistory(state.history, group) : state.history });
+    },
+    undo: () => {
+      const state = get();
+      if (state.historyGroup) return;
+      const popped = popHistory(state.history);
+      if (!popped) return;
+      const { assembly, stackLayers } = popped.entry;
+      set({
+        history: popped.history,
+        assembly: { ...assembly, poweredOn: false },
+        stackLayers,
+        selectedWireId: null,
+        pendingTarget: null,
+        wiringFeedback: null,
+        harnessFeedback: null,
+        activePartId: null,
+        partRejection: null,
+        topPlateHidden: state.topPlateHidden && assembly.parts["frame.top"].installed,
+        assemblyFeedback: { type: "success", text: "Последнее действие отменено." },
+      });
+    },
+    changeStack: () => {
+      const state = get();
+      set({
+        assembly: {
+          ...state.assembly,
+          ...createWiringState(),
+          flightChecks: createFlightChecks(),
+          polarityChecked: false,
+          continuityChecked: false,
+          powerTested: false,
+          poweredOn: false,
+        },
+        stackLayers: DOCKED_LAYERS,
+        history: [],
+        historyGroup: null,
+        selectedWireId: null,
+        pendingTarget: null,
+        wiringFeedback: null,
+      });
+    },
+  };
+});
+
+useStackStore.subscribe((state, previous) => {
+  if (state.selectedStackId !== previous.selectedStackId) useFreeAssemblyStore.getState().changeStack();
+});
+
+function persistSession() {
+  const state = useFreeAssemblyStore.getState();
+  saveSession({
+    assembly: state.assembly,
+    stackLayers: state.stackLayers,
+    equipment: state.equipment,
+    stackId: useStackStore.getState().selectedStackId,
+    activeSection: state.activeSection,
+    configuring: state.configuring,
+    mode: state.mode,
+    mistakes: state.mistakes,
+    timer: state.timer,
+    summaryDismissed: state.summaryDismissed,
+  });
+}
+
+useFreeAssemblyStore.subscribe((state, previous) => {
+  if (state.historyGroup) return;
+  if (
+    previous.historyGroup
+    || state.assembly !== previous.assembly
+    || state.stackLayers !== previous.stackLayers
+    || state.equipment !== previous.equipment
+    || state.activeSection !== previous.activeSection
+    || state.configuring !== previous.configuring
+    || state.mode !== previous.mode
+    || state.mistakes !== previous.mistakes
+    || state.timer !== previous.timer
+    || state.summaryDismissed !== previous.summaryDismissed
+  ) persistSession();
+});
+useStackStore.subscribe(persistSession);
+
+// Only time with the page in front of the user counts as assembly time.
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    const store = useFreeAssemblyStore.getState();
+    if (document.visibilityState === "hidden") store.pauseTimer();
+    else store.resumeTimer();
+  });
+}

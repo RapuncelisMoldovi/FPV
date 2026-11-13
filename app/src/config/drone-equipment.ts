@@ -1,3 +1,5 @@
+import type { PowerSpecs } from "../../../features/free-assembly/compatibility.js";
+
 export const EQUIPMENT_CATEGORY_IDS = [
   "frame",
   "motors",
@@ -24,6 +26,14 @@ export interface EquipmentVisual {
   batterySize?: [number, number, number];
 }
 
+/** Electrical data that decides compatibility, from the manufacturer's specification. */
+export interface EquipmentPower {
+  /** LiPo cell range a motor is rated for. */
+  motorCells?: readonly [number, number];
+  /** Cell count of a battery. */
+  batteryCells?: number;
+}
+
 export interface EquipmentOption {
   id: string;
   name: string;
@@ -32,6 +42,7 @@ export interface EquipmentOption {
   description: string;
   sourceUrl: string;
   visual: EquipmentVisual;
+  power?: EquipmentPower;
 }
 
 export interface EquipmentGroup {
@@ -62,7 +73,7 @@ export const EQUIPMENT_GROUPS: EquipmentGroup[] = [
         shortName: "Nazgul5 · 5″",
         spec: "True-X · лучи 5 мм",
         description: "Симметричная геометрия True-X и более лёгкие узкие лучи.",
-        sourceUrl: "https://www.iflight.com/en-Evoque-F5-V3.html",
+        sourceUrl: "https://www.getfpv.com/iflight-nazgul5-v3-frame-kit.html",
         visual: { bodyColor: "#414e51", accentColor: "#b7d936", armWidth: 0.46 },
       },
     ],
@@ -70,25 +81,27 @@ export const EQUIPMENT_GROUPS: EquipmentGroup[] = [
   {
     id: "motors",
     label: "Моторы",
-    hint: "Комплект из четырёх моторов для 5-дюймовых пропеллеров",
+    hint: "Комплект из четырёх моторов для 5-дюймовых пропеллеров; допустимое число банок аккумулятора зависит от KV",
     options: [
       {
         id: "emax-eco-2207",
-        name: "EMAX ECO II 2207",
-        shortName: "ECO II 2207",
+        name: "EMAX ECO II 2207 1700KV",
+        shortName: "ECO II 2207 · 1700KV",
         spec: "1700 KV · 3–6S · 16 × 16",
-        description: "Универсальный вариант для спокойной и эффективной 6S-сборки.",
-        sourceUrl: "https://shop.emaxmodel.com/products/emax-eco-ii-series-2306-1700kv-1900kv-2400kv-brushless-motor-for-rc-drone-fpv-racing",
+        description: "Низкий KV для 6S: спокойная и эффективная сборка.",
+        sourceUrl: "https://shop.emaxmodel.com/products/emax-eco-ii-series-2207-3-6s-1700kv-1900kv-2400kv-brushless-motor-for-rc-drone-fpv-racing",
         visual: { bodyColor: "#8d9993", accentColor: "#5d4b36" },
+        power: { motorCells: [3, 6] },
       },
       {
-        id: "emax-eco-2306",
-        name: "EMAX ECO II 2306",
-        shortName: "ECO II 2306",
-        spec: "1700 KV · 3–6S · 16 × 16",
-        description: "Более широкий статор для уверенной тяги на 5-дюймовом дроне.",
-        sourceUrl: "https://shop.emaxmodel.com/products/emax-eco-ii-series-2306-1700kv-1900kv-2400kv-brushless-motor-for-rc-drone-fpv-racing",
+        id: "emax-eco-2207-2400",
+        name: "EMAX ECO II 2207 2400KV",
+        shortName: "ECO II 2207 · 2400KV",
+        spec: "2400 KV · 3–4S · 16 × 16",
+        description: "Высокий KV для 4S: на 6S моторы перегреются и сгорят.",
+        sourceUrl: "https://shop.emaxmodel.com/products/emax-eco-ii-series-2207-3-6s-1700kv-1900kv-2400kv-brushless-motor-for-rc-drone-fpv-racing",
         visual: { bodyColor: "#a5aaa3", accentColor: "#6b5032" },
+        power: { motorCells: [3, 4] },
       },
     ],
   },
@@ -203,7 +216,7 @@ export const EQUIPMENT_GROUPS: EquipmentGroup[] = [
         shortName: "470 мкФ · 35 В",
         spec: "Low ESR · XT60 / BAT",
         description: "Компактный фильтр для аккуратной сборки с короткими выводами.",
-        sourceUrl: "https://holybro.com/products/kakute-h7-mini-stacks",
+        sourceUrl: "https://industrial.panasonic.com/ww/products/pt/aluminum-cap-lead/models/EEUFR1V471",
         visual: { capacitorRadius: 0.24, capacitorHeight: 0.58 },
       },
       {
@@ -212,7 +225,7 @@ export const EQUIPMENT_GROUPS: EquipmentGroup[] = [
         shortName: "1000 мкФ · 35 В",
         spec: "Low ESR · XT60 / BAT",
         description: "Более крупный конденсатор для усиленной фильтрации импульсных помех.",
-        sourceUrl: "https://holybro.com/products/kakute-h7-mini-stacks",
+        sourceUrl: "https://industrial.panasonic.com/ww/products/pt/aluminum-cap-lead/models/EEUFR1V102",
         visual: { capacitorRadius: 0.29, capacitorHeight: 0.72 },
       },
     ],
@@ -220,16 +233,17 @@ export const EQUIPMENT_GROUPS: EquipmentGroup[] = [
   {
     id: "battery",
     label: "Аккумулятор",
-    hint: "LiPo 6S с силовым разъёмом XT60 и балансировочным разъёмом JST-XH",
+    hint: "LiPo 4S или 6S с силовым разъёмом XT60 и балансировочным разъёмом JST-XH; число банок должно подходить моторам",
     options: [
       {
         id: "tattu-rline-1300",
-        name: "Tattu R-Line 6S 1300 мА·ч",
+        name: "Tattu R-Line V3 6S 1300 мА·ч",
         shortName: "6S 1300 мА·ч · XT60",
         spec: "22,2 В · 120C · XT60",
         description: "Стандартный аккумулятор для 5-дюймового freestyle-дрона.",
-        sourceUrl: "https://genstattu.com/",
+        sourceUrl: "https://www.genstattu.com/tattu-rline-v3-battery-for-fpv",
         visual: { bodyColor: "#3a4134", accentColor: "#a6ad91", batterySize: [2.4, 0.82, 1.5] },
+        power: { batteryCells: 6 },
       },
       {
         id: "cnhl-black-1100",
@@ -237,8 +251,19 @@ export const EQUIPMENT_GROUPS: EquipmentGroup[] = [
         shortName: "6S 1100 мА·ч · XT60",
         spec: "22,2 В · 100C · XT60",
         description: "Более лёгкий и короткий аккумулятор: меньше время полёта, выше манёвренность.",
-        sourceUrl: "https://chinahobbyline.com/",
+        sourceUrl: "https://chinahobbyline.com/products/cnhl-black-series-1100mah-22-2v-6s-100c-lipo-battery-with-xt60-plug",
         visual: { bodyColor: "#262a2d", accentColor: "#c9ccd0", batterySize: [2.1, 0.76, 1.4] },
+        power: { batteryCells: 6 },
+      },
+      {
+        id: "tattu-rline-4s-1550",
+        name: "Tattu R-Line V3 4S 1550 мА·ч",
+        shortName: "4S 1550 мА·ч · XT60",
+        spec: "14,8 В · 120C · XT60",
+        description: "Аккумулятор 4S: подходит моторам с высоким KV, для 1700 KV даёт мало тяги, но допустим.",
+        sourceUrl: "https://www.getfpv.com/tattu-r-line-version-3-0-1550mah-4s-120c-lipo-battery.html",
+        visual: { bodyColor: "#36403f", accentColor: "#d0a24a", batterySize: [2.2, 0.92, 1.1] },
+        power: { batteryCells: 4 },
       },
     ],
   },
@@ -251,4 +276,16 @@ export function createDefaultEquipment(): EquipmentSelection {
 export function getEquipmentOption(category: EquipmentCategoryId, id: string): EquipmentOption {
   const group = EQUIPMENT_GROUPS.find((item) => item.id === category)!;
   return group.options.find((option) => option.id === id) ?? group.options[0]!;
+}
+
+/** Battery and motor data the power compatibility rule needs. */
+export function getPowerSpecs(selection: EquipmentSelection): PowerSpecs {
+  const battery = getEquipmentOption("battery", selection.battery);
+  const motors = getEquipmentOption("motors", selection.motors);
+  return {
+    batteryName: battery.name,
+    batteryCells: battery.power?.batteryCells ?? 6,
+    motorName: motors.name,
+    motorCells: motors.power?.motorCells ?? [3, 6],
+  };
 }

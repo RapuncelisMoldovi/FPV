@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { useFrame, type ThreeEvent } from "@react-three/fiber";
+import { useFrame } from "@react-three/fiber";
 import {
   CanvasTexture,
   CatmullRomCurve3,
@@ -14,7 +14,6 @@ import {
   Vector3,
 } from "three";
 import type { FlightStackDefinition, Point3 } from "../config/flight-stacks";
-import { useLessonStore } from "../store/lesson-store";
 import { MOUNT_HOLES } from "./flight-controller-layout";
 import { ComponentTarget, ComponentVisual } from "./ComponentTarget";
 import { ESC_BATTERY_PADS, ESC_MOTOR_PADS, ESC_OFFSET_Y } from "./esc-layout";
@@ -151,15 +150,8 @@ function BatteryLeads() {
   );
 }
 
-function StackCable({ config, interactive }: { config: FlightStackDefinition; interactive: boolean }) {
-  const storeStackAssembly = useLessonStore((state) => state.stackAssembly);
-  const stackAssembly = interactive ? storeStackAssembly : "ASSEMBLED";
-  const lessonStep = useLessonStore((state) => state.lesson.step);
-  const dispatchStackAssembly = useLessonStore((state) => state.dispatchStackAssembly);
-  const cableGroup = useRef<Group>(null);
-  const reducedMotion = useMemo(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches, []);
+function StackCable({ config }: { config: FlightStackDefinition }) {
   const connectorX = config.connectors.find((connector) => connector.pins === 8)?.position[0] ?? 0;
-  const canRemove = interactive && stackAssembly === "ASSEMBLED" && (lessonStep === "S00" || lessonStep === "S12");
   const geometries = useMemo(() => Array.from({ length: 8 }, (_, index) => {
     const offset = (index - 3.5) * 0.09;
     return new TubeGeometry(new CatmullRomCurve3([
@@ -170,36 +162,8 @@ function StackCable({ config, interactive }: { config: FlightStackDefinition; in
   }), [connectorX]);
   useEffect(() => () => geometries.forEach((geometry) => geometry.dispose()), [geometries]);
 
-  useFrame((_, delta) => {
-    if (!cableGroup.current) return;
-    const removed = stackAssembly !== "ASSEMBLED";
-    const target: Point3 = removed ? [-2.2, -0.15, 2.5] : [0, 0, 0];
-    if (reducedMotion) {
-      cableGroup.current.position.set(...target);
-      return;
-    }
-    cableGroup.current.position.x = MathUtils.damp(cableGroup.current.position.x, target[0], 8, delta);
-    cableGroup.current.position.y = MathUtils.damp(cableGroup.current.position.y, target[1], 8, delta);
-    cableGroup.current.position.z = MathUtils.damp(cableGroup.current.position.z, target[2], 8, delta);
-  });
-
-  const removeCable = (event: ThreeEvent<MouseEvent>) => {
-    if (!canRemove) return;
-    event.stopPropagation();
-    dispatchStackAssembly({ type: "REMOVE_CABLE" });
-  };
-
   return (
-    <group
-      ref={cableGroup}
-      onClick={removeCable}
-      onPointerOver={() => {
-        if (canRemove) document.body.style.cursor = "pointer";
-      }}
-      onPointerOut={() => {
-        document.body.style.cursor = "default";
-      }}
-    >
+    <group>
       {geometries.map((geometry, index) => (
         <mesh key={index} geometry={geometry}>
           <meshStandardMaterial color={index === 0 ? "#a94438" : index === 1 ? "#252a27" : "#c5aa59"} roughness={0.65} />
@@ -213,17 +177,12 @@ function StackCable({ config, interactive }: { config: FlightStackDefinition; in
         <boxGeometry args={[0.88, 0.18, 0.28]} />
         <meshStandardMaterial color="#d9d7c7" roughness={0.48} />
       </mesh>
-      <mesh position={[connectorX / 2, -0.15, -1.58]}>
-        <boxGeometry args={[1.4, 0.95, 0.7]} />
-        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-      </mesh>
     </group>
   );
 }
 
 export function EscBoard({
   config,
-  interactive = true,
   offsetX = 0,
   offsetY = 0,
   offsetZ = 0,
@@ -232,7 +191,6 @@ export function EscBoard({
   layerDrag,
 }: {
   config: FlightStackDefinition;
-  interactive?: boolean;
   offsetX?: number;
   offsetY?: number;
   offsetZ?: number;
@@ -340,7 +298,7 @@ export function EscBoard({
           </mesh>
         </group>
       ))}
-      {!separated && <ComponentVisual id="connectors"><StackCable config={config} interactive={interactive} /></ComponentVisual>}
+      {!separated && <ComponentVisual id="connectors"><StackCable config={config} /></ComponentVisual>}
       <ComponentTarget id="connectors" position={[-0.75, -0.32, -1.6]} size={[1.2, 0.68, 0.5]} disabled={targetsDisabled || separated} />
     </group>
   );

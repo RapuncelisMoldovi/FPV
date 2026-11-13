@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createFreeAssemblyState, getWireBoard } from "../../../features/free-assembly/free-assembly.js";
 import { FLIGHT_STACKS } from "../config/flight-stacks";
 import { getFlightStack } from "../config/flight-stacks";
-import { getDroneWireDefinitions } from "../config/drone-wiring";
-import { useLessonStore } from "./lesson-store";
-import { useFreeAssemblyStore } from "./free-assembly-store";
+import { getDroneWireDefinitions, solderViewKeepsNode } from "../config/drone-wiring";
+import { useStackStore } from "./stack-store";
+import { selectSolderViewClear, useFreeAssemblyStore } from "./free-assembly-store";
 
 function installStackBase() {
   const store = useFreeAssemblyStore.getState();
@@ -37,7 +37,8 @@ function secureStack() {
 describe("free assembly interaction store", () => {
   beforeEach(() => {
     useFreeAssemblyStore.getState().reset();
-    useLessonStore.getState().selectStack("speedybee-f405-v4");
+    useFreeAssemblyStore.getState().setMode("training");
+    useStackStore.getState().selectStack("speedybee-f405-v4");
   });
 
   it("does not attach wires when parts are installed", () => {
@@ -179,7 +180,7 @@ describe("free assembly interaction store", () => {
     store.setPartInstalled("frame.bottom", true);
     store.setPartInstalled("frame.top", true);
     expect(useFreeAssemblyStore.getState().assembly.parts["frame.top"].installed).toBe(false);
-    expect(useFreeAssemblyStore.getState().assemblyFeedback?.text).toContain("закрывает внутренний монтаж");
+    expect(useFreeAssemblyStore.getState().assemblyFeedback?.text).toContain("закроет незавершённый внутренний монтаж");
   });
 
   it("lays and ties a harness only after its wires are soldered and resets it on removal", () => {
@@ -346,6 +347,39 @@ describe("free assembly interaction store", () => {
     expect(useFreeAssemblyStore.getState().assembly.parts["frame.top"].fastenersInstalled).toBe(true);
   });
 
+  it("hides bench clutter only while the wiring section has a docked stack", () => {
+    installStackBase();
+    secureStack();
+    useFreeAssemblyStore.getState().setActiveSection("wiring");
+    expect(selectSolderViewClear(useFreeAssemblyStore.getState())).toBe(false);
+    useFreeAssemblyStore.getState().toggleSolderFocus();
+    expect(selectSolderViewClear(useFreeAssemblyStore.getState())).toBe(true);
+    expect(useFreeAssemblyStore.getState().activePartId).toBeNull();
+    useFreeAssemblyStore.getState().setActiveSection("parts");
+    expect(useFreeAssemblyStore.getState().solderFocus).toBe(true);
+    expect(selectSolderViewClear(useFreeAssemblyStore.getState())).toBe(false);
+    useFreeAssemblyStore.getState().setActiveSection("wiring");
+    expect(selectSolderViewClear(useFreeAssemblyStore.getState())).toBe(true);
+    useFreeAssemblyStore.getState().toggleSolderFocus();
+    expect(selectSolderViewClear(useFreeAssemblyStore.getState())).toBe(false);
+  });
+
+  it("keeps the selected wiring node when the clean soldering view hides the rest", () => {
+    expect(solderViewKeepsNode("camera", "camera")).toBe(true);
+    expect(solderViewKeepsNode("vtx", "camera")).toBe(false);
+    expect(solderViewKeepsNode("receiver", "receiver")).toBe(true);
+    expect(solderViewKeepsNode("capacitor", "capacitor")).toBe(true);
+    expect(solderViewKeepsNode("battery", "xt60")).toBe(false);
+    installStackBase();
+    useFreeAssemblyStore.getState().setPartInstalled("camera", true);
+    secureStack();
+    useFreeAssemblyStore.getState().selectWire("camera:2");
+    expect(useFreeAssemblyStore.getState().wiringPartId).toBe("camera");
+    useFreeAssemblyStore.getState().setWiringPartId("vtx");
+    expect(useFreeAssemblyStore.getState().wiringPartId).toBe("vtx");
+    expect(useFreeAssemblyStore.getState().selectedWireId).toBeNull();
+  });
+
   it("asks for the VTX antenna right after the transmitter is installed", () => {
     const store = useFreeAssemblyStore.getState();
     store.setPartInstalled("frame.bottom", true);
@@ -378,5 +412,121 @@ describe("free assembly interaction store", () => {
     useFreeAssemblyStore.getState().toggleFlightCheck("propellers");
     expect(useFreeAssemblyStore.getState().assembly).toBe(before);
     expect(Object.values(before.flightChecks).every((checked) => !checked)).toBe(true);
+  });
+
+  it("undoes a removal together with the wires it took away", () => {
+    installStackBase();
+    secureStack();
+    useFreeAssemblyStore.getState().setPartInstalled("camera", true);
+    const wire = getDroneWireDefinitions(getFlightStack("speedybee-f405-v4")).find((item) => item.id === "camera:2")!;
+    useFreeAssemblyStore.getState().selectWire("camera:2");
+    useFreeAssemblyStore.getState().selectWiringTarget(wire.target);
+    useFreeAssemblyStore.getState().solderSelectedWire();
+    useFreeAssemblyStore.getState().togglePartLock("camera");
+    useFreeAssemblyStore.getState().setPartInstalled("camera", false);
+    expect(useFreeAssemblyStore.getState().assembly.solderedWires["camera:2"]).toBe(false);
+
+    useFreeAssemblyStore.getState().undo();
+    useFreeAssemblyStore.getState().undo();
+    expect(useFreeAssemblyStore.getState().assembly.parts.camera).toMatchObject({ installed: true, locked: true });
+    expect(useFreeAssemblyStore.getState().assembly.solderedWires["camera:2"]).toBe(true);
+  });
+
+  it("never brings the power back on with an undo", () => {
+    const base = createFreeAssemblyState();
+    useFreeAssemblyStore.setState({ history: [{ assembly: { ...base, poweredOn: true }, stackLayers: useFreeAssemblyStore.getState().stackLayers }] });
+    useFreeAssemblyStore.getState().undo();
+    expect(useFreeAssemblyStore.getState().assembly.poweredOn).toBe(false);
+    expect(useFreeAssemblyStore.getState().history).toHaveLength(0);
+  });
+
+  it("records a stack layer drag as one undo step", () => {
+    installStackBase();
+    const steps = useFreeAssemblyStore.getState().history.length;
+    const store = useFreeAssemblyStore.getState();
+    store.beginHistoryGroup();
+    store.setStackLayerPosition("upper", [0.5, 0, 0.5]);
+    store.setStackLayerPosition("upper", [1, 0, 1]);
+    store.endHistoryGroup();
+    expect(useFreeAssemblyStore.getState().history).toHaveLength(steps + 1);
+    useFreeAssemblyStore.getState().undo();
+    expect(useFreeAssemblyStore.getState().stackLayers.upper).toEqual([0, 0, 0]);
+  });
+
+  it("starts the history over with a new assembly or another stack", () => {
+    useFreeAssemblyStore.getState().setPartInstalled("frame.bottom", true);
+    expect(useFreeAssemblyStore.getState().history.length).toBeGreaterThan(0);
+    useStackStore.getState().selectStack("tmotor-f7-se");
+    expect(useFreeAssemblyStore.getState().history).toHaveLength(0);
+    useFreeAssemblyStore.getState().setPartInstalled("frame.standoffs", true);
+    useFreeAssemblyStore.getState().startAssembly();
+    expect(useFreeAssemblyStore.getState().history).toHaveLength(0);
+  });
+
+  it("does not record selection changes as undo steps", () => {
+    useFreeAssemblyStore.getState().selectPart("frame.bottom");
+    useFreeAssemblyStore.getState().setActiveSection("wiring");
+    useFreeAssemblyStore.getState().hoverPart("motor.0");
+    expect(useFreeAssemblyStore.getState().history).toHaveLength(0);
+  });
+
+  it("logs a refused action once, and keeps it after an undo", () => {
+    const store = useFreeAssemblyStore.getState();
+    store.setPartInstalled("frame.top", true);
+    store.setPartInstalled("frame.top", true);
+    expect(useFreeAssemblyStore.getState().mistakes).toEqual([expect.objectContaining({ type: "order", subject: "Верхняя пластина" })]);
+    useFreeAssemblyStore.getState().setPartInstalled("frame.bottom", true);
+    useFreeAssemblyStore.getState().undo();
+    expect(useFreeAssemblyStore.getState().mistakes).toHaveLength(1);
+  });
+
+  it("does not log a refusal that is not a mistake", () => {
+    installStackBase();
+    useFreeAssemblyStore.getState().setPartInstalled("camera", true);
+    secureStack();
+    useFreeAssemblyStore.getState().selectWire("camera:2");
+    useFreeAssemblyStore.getState().solderSelectedWire();
+    expect(useFreeAssemblyStore.getState().mistakes).toHaveLength(0);
+  });
+
+  it("logs too long motor screws once they are fastened", () => {
+    useFreeAssemblyStore.getState().setPartInstalled("frame.bottom", true);
+    installArm("frame.arm.0");
+    installMotor("motor.0");
+    const store = useFreeAssemblyStore.getState();
+    store.choosePartOption("motor.0", "m3x10");
+    store.runPartOperation("motor.0");
+    useFreeAssemblyStore.getState().runPartOperation("motor.0");
+    expect(useFreeAssemblyStore.getState().mistakes.map((entry) => entry.type)).toContain("screw-length");
+  });
+
+  it("gives the exam text without the remedy", () => {
+    useFreeAssemblyStore.getState().setMode("exam");
+    useFreeAssemblyStore.getState().startAssembly();
+    useFreeAssemblyStore.getState().setPartInstalled("frame.top", true);
+    expect(useFreeAssemblyStore.getState().assemblyFeedback?.text).not.toContain("Сначала установите");
+  });
+
+  it("fixes the mode once the assembly has started", () => {
+    useFreeAssemblyStore.getState().startAssembly();
+    useFreeAssemblyStore.getState().setMode("exam");
+    expect(useFreeAssemblyStore.getState().mode).toBe("training");
+  });
+
+  it("starts the clock with the first change and does not run it while the page is hidden", () => {
+    expect(useFreeAssemblyStore.getState().timer.started).toBe(false);
+    useFreeAssemblyStore.getState().setPartInstalled("frame.bottom", true);
+    expect(useFreeAssemblyStore.getState().timer.started).toBe(true);
+    useFreeAssemblyStore.getState().pauseTimer();
+    expect(useFreeAssemblyStore.getState().timer.runningSince).toBeNull();
+    useFreeAssemblyStore.getState().resumeTimer();
+    expect(useFreeAssemblyStore.getState().timer.runningSince).not.toBeNull();
+  });
+
+  it("clears the journal and the clock for a new assembly", () => {
+    useFreeAssemblyStore.getState().setPartInstalled("frame.top", true);
+    useFreeAssemblyStore.getState().startAssembly();
+    expect(useFreeAssemblyStore.getState().mistakes).toHaveLength(0);
+    expect(useFreeAssemblyStore.getState().timer.started).toBe(false);
   });
 });

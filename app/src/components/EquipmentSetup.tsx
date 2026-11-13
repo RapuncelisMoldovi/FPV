@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Radio,
   RotateCcw,
+  TriangleAlert,
   Video,
   Waves,
   Wrench,
@@ -16,12 +17,15 @@ import {
 import {
   EQUIPMENT_GROUPS,
   getEquipmentOption,
+  getPowerSpecs,
   type EquipmentCategoryId,
 } from "../config/drone-equipment";
+import { getPowerCompatibilityReason } from "../../../features/free-assembly/compatibility.js";
 import { getFlightStack } from "../config/flight-stacks";
+import { ASSEMBLY_MODE_LABELS, ASSEMBLY_MODES, type AssemblyMode } from "../../../features/free-assembly/mistakes.js";
 import { useFreeAssemblyStore } from "../store/free-assembly-store";
-import { useLessonStore } from "../store/lesson-store";
-import { StackSelector } from "./LessonPanels";
+import { useStackStore } from "../store/stack-store";
+import { StackSelector } from "./StackSelector";
 
 const CATEGORY_ICONS: Record<EquipmentCategoryId, LucideIcon> = {
   frame: Box,
@@ -38,7 +42,10 @@ export function EquipmentSetup() {
   const equipment = useFreeAssemblyStore((state) => state.equipment);
   const setEquipment = useFreeAssemblyStore((state) => state.setEquipment);
   const startAssembly = useFreeAssemblyStore((state) => state.startAssembly);
-  const selectedStackId = useLessonStore((state) => state.selectedStackId);
+  const mode = useFreeAssemblyStore((state) => state.mode);
+  const compatibilityReason = getPowerCompatibilityReason(getPowerSpecs(equipment));
+  const setMode = useFreeAssemblyStore((state) => state.setMode);
+  const selectedStackId = useStackStore((state) => state.selectedStackId);
   const stack = getFlightStack(selectedStackId);
 
   return (
@@ -109,6 +116,31 @@ export function EquipmentSetup() {
             })}
           </ul>
           <p>На рабочем столе будет 24 детали и 27 ручных соединений. Текущая сборка при повторной настройке начинается заново.</p>
+          {compatibilityReason && (
+            <p className="equipment-warning" role="status" data-compatibility="power">
+              <TriangleAlert size={15} aria-hidden="true" />
+              <span>{compatibilityReason.problem} {compatibilityReason.consequence} Собрать дрон можно, но пробное включение будет заблокировано.</span>
+            </p>
+          )}
+          <fieldset className="assembly-mode" aria-describedby="assembly-mode-hint">
+            <legend>Режим сборки</legend>
+            <div className="assembly-mode-options" role="group" aria-label="Режим сборки">
+              {ASSEMBLY_MODES.map((option) => (
+                <button
+                  type="button"
+                  key={option}
+                  className={mode === option ? "assembly-mode-option active" : "assembly-mode-option"}
+                  onClick={() => setMode(option)}
+                  aria-pressed={mode === option}
+                  data-mode={option}
+                >
+                  <strong>{ASSEMBLY_MODE_LABELS[option]}</strong>
+                  <small>{MODE_DESCRIPTIONS[option]}</small>
+                </button>
+              ))}
+            </div>
+            <p id="assembly-mode-hint" className="assembly-mode-hint">Режим нельзя сменить посреди сборки: только вернувшись к комплектации.</p>
+          </fieldset>
           <button type="button" className="primary-action equipment-start" onClick={startAssembly}>
             <Wrench size={18} /> Начать сборку
           </button>
@@ -117,3 +149,8 @@ export function EquipmentSetup() {
     </main>
   );
 }
+
+const MODE_DESCRIPTIONS: Record<AssemblyMode, string> = {
+  training: "Подсказка следующего шага, зоны установки и полные объяснения отказов",
+  exam: "Без подсказок: отказ говорит, что не так, но не как исправить",
+};

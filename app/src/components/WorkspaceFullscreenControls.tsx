@@ -25,14 +25,13 @@ export function WorkspaceFullscreenControls({ workspace }: { workspace: Immersiv
         onClick={() => void toggleFullscreen()}
         aria-label={active ? "Выйти из полноэкранного режима" : "Развернуть 3D-сцену на весь экран"}
         aria-pressed={active}
-        aria-keyshortcuts="f"
+        aria-keyshortcuts={active ? "Escape" : "f"}
         title={active ? "Выйти из полноэкранного режима · Esc" : "Развернуть 3D-сцену · F"}
       >
         {active ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
         <span>{active ? "Выйти" : "Полный экран"}</span>
-        <kbd>F</kbd>
+        <kbd>{active ? "Esc" : "F"}</kbd>
       </button>
-      {active && <span className="fullscreen-key-hint">P — панели · Esc — выход</span>}
       <span className="sr-only" role="status">
         {active ? `Полноэкранный режим включён. Рабочие панели ${panelsVisible ? "показаны" : "скрыты"}.` : "Полноэкранный режим выключен."}
       </span>

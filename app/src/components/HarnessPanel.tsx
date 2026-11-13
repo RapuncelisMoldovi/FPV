@@ -7,6 +7,7 @@ import {
   getHarnessRoute,
   type HarnessId,
 } from "../../../features/free-assembly/free-assembly.js";
+import { describeBlockReason } from "../../../features/free-assembly/mistakes.js";
 import { useFreeAssemblyStore } from "../store/free-assembly-store";
 
 /** Lays every wire bundle along a route and fixes it with a tie before the frame is closed. */
@@ -19,8 +20,11 @@ export function HarnessPanel() {
   const toggleHarnessTie = useFreeAssemblyStore((state) => state.toggleHarnessTie);
   const tiedCount = HARNESS_IDS.filter((id) => assembly.harnesses[id].tied).length;
   const harness = activeHarnessId ? assembly.harnesses[activeHarnessId] : null;
-  const blockReason = activeHarnessId ? getHarnessBlockReason(assembly, activeHarnessId) : null;
+  const mode = useFreeAssemblyStore((state) => state.mode);
+  const harnessReason = activeHarnessId ? getHarnessBlockReason(assembly, activeHarnessId) : null;
+  const blockReason = harnessReason ? describeBlockReason(harnessReason, mode) : null;
   const route = activeHarnessId ? getHarnessRoute(assembly, activeHarnessId) : null;
+  const routeDefect = route?.defect ? describeBlockReason(route.defect, mode) : null;
 
   return (
     <section className="panel harness-panel" aria-labelledby="harness-title" data-tied-count={tiedCount} data-active-harness={activeHarnessId ?? ""}>
@@ -63,8 +67,8 @@ export function HarnessPanel() {
           {blockReason && !harness.tied && (
             <p className="harness-defect"><TriangleAlert size={14} aria-hidden="true" /> <span>{blockReason}</span></p>
           )}
-          {route?.defect && <p className="harness-defect"><TriangleAlert size={14} aria-hidden="true" /> <span>{route.defect}</span></p>}
-          {route && !route.defect && !harness.tied && <p className="harness-ok"><Check size={14} aria-hidden="true" /> <span>Жгут лежит без натяжения, не мешает узлам и не выходит в зону пропеллеров.</span></p>}
+          {routeDefect && <p className="harness-defect"><TriangleAlert size={14} aria-hidden="true" /> <span>{routeDefect}</span></p>}
+          {route && !route.defect && !harness.tied && mode === "training" && <p className="harness-ok"><Check size={14} aria-hidden="true" /> <span>Жгут лежит без натяжения, не мешает узлам и не выходит в зону пропеллеров.</span></p>}
           <button
             type="button"
             className={harness.tied ? "secondary-action wire-routing-action complete" : "secondary-action wire-routing-action"}

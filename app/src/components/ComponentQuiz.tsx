@@ -1,12 +1,19 @@
 import { useState } from "react";
-import { ArrowRight, ListChecks, RotateCcw } from "lucide-react";
-import { getComponentQuiz } from "../config/component-quiz";
-import { useLessonStore } from "../store/lesson-store";
+import { ArrowRight, ListChecks, RotateCcw, TriangleAlert } from "lucide-react";
+import { MISTAKE_LABELS, MISTAKE_TYPES } from "../../../features/free-assembly/mistakes.js";
+import { filterQuizByTopics, getComponentQuiz } from "../config/component-quiz";
+import { useFreeAssemblyStore } from "../store/free-assembly-store";
+import { useStackStore } from "../store/stack-store";
+import { useWorkspaceStore } from "../store/workspace-store";
 
 export function ComponentQuiz() {
-  const selectedStackId = useLessonStore((state) => state.selectedStackId);
-  const questions = getComponentQuiz(selectedStackId);
-  const [started, setStarted] = useState(false);
+  const selectedStackId = useStackStore((state) => state.selectedStackId);
+  const quizTopics = useWorkspaceStore((state) => state.quizTopics);
+  const openQuiz = useWorkspaceStore((state) => state.openQuiz);
+  const mistakes = useFreeAssemblyStore((state) => state.mistakes);
+  const mistakeTopics = MISTAKE_TYPES.filter((type) => mistakes.some((entry) => entry.type === type));
+  const questions = filterQuizByTopics(getComponentQuiz(selectedStackId), quizTopics);
+  const [started, setStarted] = useState(quizTopics !== null);
   const [questionIndex, setQuestionIndex] = useState(0);
   const [selectedAnswer, setSelectedAnswer] = useState<string | null>(null);
   const [score, setScore] = useState(0);
@@ -46,12 +53,24 @@ export function ComponentQuiz() {
         <ListChecks size={19} aria-hidden="true" />
       </div>
 
+      {quizTopics && (
+        <div className="quiz-topics" data-quiz-topics={quizTopics.join(",")}>
+          <span>Темы: {quizTopics.map((topic) => MISTAKE_LABELS[topic]).join(", ")}</span>
+          <button type="button" className="secondary-action" onClick={() => openQuiz(null)}>Все вопросы</button>
+        </div>
+      )}
+
       {!started ? (
         <div className="quiz-intro">
-          <p>Три коротких вопроса о компонентах и подключениях выбранного стека.</p>
+          <p>Вопросов: {questions.length}. Компоненты выбранного стека и типичные ошибки сборки.</p>
           <button type="button" className="contact-button" onClick={() => setStarted(true)}>
             <ListChecks size={18} /> Начать самопроверку
           </button>
+          {mistakeTopics.length > 0 && (
+            <button type="button" className="secondary-action quiz-mistake-topics" onClick={() => openQuiz(mistakeTopics)}>
+              <TriangleAlert size={15} /> Только темы ошибок сборки ({mistakeTopics.length})
+            </button>
+          )}
         </div>
       ) : completed ? (
         <div className="quiz-result" aria-live="polite">

@@ -66,17 +66,23 @@ function PartHighlight({ center, size, rotationY, selected }: { center: Point3; 
 interface AssemblyObjectProps {
   id: DronePartId;
   drag: AssemblyDragState | null;
+  dragRef: { current: AssemblyDragState | null };
   callbacks: AssemblyDragCallbacks;
   /** Lets presses on inspectable board components through instead of grabbing the installed part. */
   yieldToComponents?: boolean;
   /** Called when a locked part, which cannot be grabbed, is clicked. */
   onSelect: (id: DronePartId) => void;
+  /** Leaves the part out of the scene, including its hit box and name. */
+  concealed?: boolean;
+  /** Keeps the mesh, but drops the floating name that would cover the board. */
+  quiet?: boolean;
   children: ReactNode;
 }
 
 /** A workbench part: rests on the table or its mount, can be grabbed unless installed and locked. */
-export function AssemblyObject({ id, drag, callbacks, yieldToComponents = false, onSelect, children }: AssemblyObjectProps) {
+export function AssemblyObject({ id, drag, dragRef, callbacks, yieldToComponents = false, onSelect, concealed = false, quiet = false, children }: AssemblyObjectProps) {
   const gl = useThree((state) => state.gl);
+  const groupRef = useRef<Group>(null);
   const part = useFreeAssemblyStore((state) => state.assembly.parts[id]);
   const { installed, locked, orientation = 0 } = part;
   const hovered = useFreeAssemblyStore((state) => state.hoveredPartId === id);
@@ -88,6 +94,11 @@ export function AssemblyObject({ id, drag, callbacks, yieldToComponents = false,
   const position = lifted ? drag.position : restPosition;
   const scale = lifted || installed ? 1 : layout.tableScale;
   const grabbable = !installed || !locked;
+  useFrame(() => {
+    const live = dragRef.current;
+    if (!lifted || !groupRef.current || live?.id !== id) return;
+    groupRef.current.position.set(...live.position);
+  });
   const hitCenter: Point3 = [
     layout.ghostCenter[0] - layout.target[0],
     layout.ghostCenter[1] - layout.target[1],
@@ -96,7 +107,7 @@ export function AssemblyObject({ id, drag, callbacks, yieldToComponents = false,
 
   const yields = (event: ThreeEvent<MouseEvent>) => yieldToComponents && installed && event.intersections.some((hit) => hit.object.userData.componentId);
   const click = (event: ThreeEvent<MouseEvent>) => {
-    if (grabbable || event.delta > DRAG_START_THRESHOLD_PX || yields(event)) return;
+    if (quiet || grabbable || event.delta > DRAG_START_THRESHOLD_PX || yields(event)) return;
     if (event.intersections.some((hit) => hit.object.userData.wiringTarget || hit.object.userData.harnessHandle || hit.object.userData.harnessMarker)) return;
     event.stopPropagation();
     onSelect(id);
@@ -115,8 +126,10 @@ export function AssemblyObject({ id, drag, callbacks, yieldToComponents = false,
     );
     document.body.style.cursor = "grabbing";
   };
+  if (concealed) return null;
   return (
     <group
+      ref={groupRef}
       position={position}
       rotation={[0, MathUtils.degToRad(orientation), 0]}
       scale={scale}
@@ -136,8 +149,8 @@ export function AssemblyObject({ id, drag, callbacks, yieldToComponents = false,
       userData={{ partId: id, installed, locked }}
     >
       <PartReveal>{children}</PartReveal>
-      {(hovered || selected) && !lifted && <PartHighlight center={hitCenter} size={layout.ghostSize} rotationY={layout.ghostRotationY ?? 0} selected={selected} />}
-      {(hovered || selected) && !lifted && (
+      {!quiet && (hovered || selected) && !lifted && <PartHighlight center={hitCenter} size={layout.ghostSize} rotationY={layout.ghostRotationY ?? 0} selected={selected} />}
+      {!quiet && (hovered || selected) && !lifted && (
         <Html position={[hitCenter[0], hitCenter[1] + layout.ghostSize[1] / 2 + 0.3, hitCenter[2]]} center zIndexRange={[4, 0]} style={{ pointerEvents: "none" }}>
           <span className={selected ? "part-label selected" : "part-label"} data-part-label={id}>{DRONE_PART_LABELS[id]}</span>
         </Html>

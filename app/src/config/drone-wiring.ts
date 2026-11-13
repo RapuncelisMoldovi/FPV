@@ -98,6 +98,12 @@ export function getEscConnectionTargets(): EscConnectionTarget[] {
   ];
 }
 
+/** Pads offered for a wire: only its own board while training, both boards in an exam so the board is not a hint. */
+export function getWireTargetChoices(config: FlightStackDefinition, wire: DroneWireDefinition, ownBoardOnly: boolean): DroneConnectionTarget[] {
+  if (!ownBoardOnly) return [...getFcConnectionTargets(config), ...getEscConnectionTargets()];
+  return wire.target.board === "esc" ? getEscConnectionTargets() : getFcConnectionTargets(config);
+}
+
 export function getDroneTargetLabel(target: DroneConnectionTarget): string {
   if (target.board === "esc") {
     return target.kind === "motor"
@@ -156,6 +162,31 @@ export function getDroneWireDefinitions(config: FlightStackDefinition): DroneWir
   return [...motorWires, ...peripheralWires, ...powerWires];
 }
 
+export interface SolderedConnection {
+  wire: DroneWireDefinition;
+  targetLabel: string;
+}
+
+export function getSolderedConnections(config: FlightStackDefinition, solderedWires: Record<string, boolean>, partId?: SolderablePartId): SolderedConnection[] {
+  return getDroneWireDefinitions(config)
+    .filter((wire) => solderedWires[wire.id] && (!partId || wire.partId === partId))
+    .map((wire) => ({ wire, targetLabel: getDroneTargetLabel(wire.target) }));
+}
+
 export function getMissingWireIds(solderedWires: Record<string, boolean>, config: FlightStackDefinition): string[] {
   return getDroneWireDefinitions(config).filter((wire) => !solderedWires[wire.id]).map((wire) => wire.id);
+}
+
+/** The installed part that belongs to the wiring node and stays on the bench while other clutter is hidden. Motors and XT60 are handled separately. */
+const SOLDER_NODE_PARTS: Record<SolderablePartId, readonly string[]> = {
+  motors: [],
+  camera: ["camera"],
+  vtx: ["vtx"],
+  receiver: ["receiver"],
+  capacitor: ["capacitor"],
+  xt60: [],
+};
+
+export function solderViewKeepsNode(partId: string, node: SolderablePartId): boolean {
+  return SOLDER_NODE_PARTS[node].includes(partId);
 }
