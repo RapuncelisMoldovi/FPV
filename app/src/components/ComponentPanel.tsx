@@ -1,4 +1,4 @@
-import { Eye, EyeOff, X } from "lucide-react";
+import { Eye, EyeOff, X } from "./icons";
 import { Button } from "@ui-sdk/react/button";
 import { getBoardComponent } from "../config/board-components";
 import { useComponentStore } from "../store/component-store";

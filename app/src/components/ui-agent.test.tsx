@@ -81,7 +81,7 @@ test("workbench navigation is visible to the agent and switches real panels", as
   });
   expect(result.ok, result.error?.message).toBe(true);
   expect(useFreeAssemblyStore.getState().activeSection).toBe("wiring");
-  expect(screen.getByRole("tab", { name: /Провода/ }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("radio", { name: /Провода/ }).getAttribute("aria-checked")).toBe("true");
   expectNamedControls();
 });
 

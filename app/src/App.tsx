@@ -1,14 +1,14 @@
 import { lazy, Suspense } from "react";
-import { CircuitBoard, ListChecks, Wrench } from "lucide-react";
-import {
-  SegmentedControl,
-  SegmentedControlIndicator,
-  SegmentedControlItem,
-} from "@ui-sdk/react/segmented-control";
+import { CircuitBoard, ListChecks, Wrench } from "./components/icons";
 import { FreeAssembly } from "./components/FreeAssembly";
 import { WorkspaceLoading } from "./components/WorkspaceLoading";
 import { useWorkspaceStore } from "./store/workspace-store";
 import "./App.css";
+
+const SECTIONS = [
+  { id: "free", label: "Свободная сборка", Icon: Wrench },
+  { id: "quiz", label: "Самопроверка", Icon: ListChecks },
+] as const;
 
 const QuizWorkspace = lazy(() => import("./components/QuizWorkspace").then((module) => ({ default: module.QuizWorkspace })));
 
@@ -26,22 +26,21 @@ export default function App() {
             <div className="brand-subtitle">Интерактивный курс электромонтажа</div>
           </div>
         </div>
+        <nav className="app-nav" aria-label="Разделы приложения">
+          {SECTIONS.map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              className="app-nav-link"
+              aria-current={workspace === id ? "page" : undefined}
+              onClick={() => showWorkspace(id)}
+            >
+              <Icon size={18} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
       </header>
-
-      <SegmentedControl
-        className="workspace-switch"
-        aria-label="Раздел приложения"
-        value={workspace}
-        onValueChange={(next) => { if (next) showWorkspace(next); }}
-      >
-        <SegmentedControlIndicator />
-        <SegmentedControlItem value="free">
-          <Wrench size={18} aria-hidden="true" /> Свободная сборка
-        </SegmentedControlItem>
-        <SegmentedControlItem value="quiz">
-          <ListChecks size={18} aria-hidden="true" /> Самопроверка
-        </SegmentedControlItem>
-      </SegmentedControl>
 
       {workspace === "free" ? <FreeAssembly /> : <Suspense fallback={<WorkspaceLoading />}><QuizWorkspace /></Suspense>}
 

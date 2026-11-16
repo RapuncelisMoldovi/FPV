@@ -1,40 +1,53 @@
-@layer ui-sdk, base, components, utilities;
-@import "@ui-sdk/core/web.css" layer(components);
+/*
+ * Сброс браузерных стилей должен проигрывать ui-sdk, иначе он стирает рамки,
+ * фон и отступы компонентов. ui-sdk объявляет слой `ui-sdk` из своего <style>
+ * раньше этого файла, поэтому отдельный слой сброса оказался бы выше него.
+ * Подслой `ui-sdk.reset` ниже правил самого ui-sdk при любом порядке загрузки.
+ * Стили приложения (App.css) идут вне слоёв и имеют приоритет над обоими.
+ */
+@layer ui-sdk;
+@import "@ui-sdk/core/web.css";
 
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
-
-@layer base {
-  :root {
-    --app-bg: var(--ui-background);
-    --header-bg: var(--ui-background);
-    --surface: var(--ui-background);
-    --surface-raised: var(--ui-muted);
-    --surface-deep: var(--ui-background);
-    --surface-active: var(--ui-muted);
-    --text-primary: var(--ui-foreground);
-    --text-secondary: var(--ui-muted-foreground);
-    --text-tertiary: var(--ui-muted-foreground);
-    --line: var(--ui-border);
-    --line-strong: var(--ui-input);
-    --accent: var(--ui-primary);
-    --accent-hover: var(--ui-foreground);
-    --radius: var(--ui-radius);
-  }
+@layer ui-sdk.reset {
+  @tailwind base;
 
   * { box-sizing: border-box; }
-  html { color-scheme: dark; }
-  body {
-    margin: 0;
-    min-width: 320px;
-    min-height: 100dvh;
-    background: var(--app-bg);
-    color: var(--text-primary);
-    font-family: var(--ui-font-sans);
-    font-size: var(--ui-font-size);
-    line-height: var(--ui-line-height);
-  }
   button, input, select, textarea { font: inherit; }
   button { -webkit-tap-highlight-color: transparent; }
+}
+
+:root {
+  --app-bg: var(--ui-background);
+  --header-bg: var(--ui-background);
+  --surface: var(--ui-background);
+  --surface-raised: var(--ui-muted);
+  --surface-deep: var(--ui-background);
+  --surface-active: var(--ui-muted);
+  --text-primary: var(--ui-foreground);
+  --text-secondary: var(--ui-muted-foreground);
+  --text-tertiary: var(--ui-muted-foreground);
+  --line: var(--ui-border);
+  --line-strong: var(--ui-input);
+  --accent: var(--ui-primary);
+  --accent-hover: var(--ui-foreground);
+  --radius: var(--ui-radius);
+
+  /* Glyphs ui-sdk draws itself (checkbox, list item, trigger arrows): Phosphor Regular, as in components/icons.ts. */
+  --ui-icon-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z'/%3E%3C/svg%3E");
+  --ui-icon-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z'/%3E%3C/svg%3E");
+  --ui-icon-minus: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z'/%3E%3C/svg%3E");
+  --ui-icon-plus: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z'/%3E%3C/svg%3E");
+  --ui-icon-x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z'/%3E%3C/svg%3E");
+}
+
+/* Вне слоёв: ui-sdk задаёт `color-scheme: light dark`, приложение всегда тёмное. */
+html { color-scheme: dark; }
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--app-bg);
+  color: var(--text-primary);
+  font-family: var(--ui-font-sans);
+  font-size: var(--ui-font-size);
+  line-height: var(--ui-line-height);
 }

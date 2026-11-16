@@ -20,13 +20,14 @@ import {
   TriangleAlert,
   Video,
   Wrench,
-} from "lucide-react";
+} from "./icons";
 import { useState, type ComponentType } from "react";
 import { Accordion, AccordionHeader, AccordionItem, AccordionPanel, AccordionTrigger } from "@ui-sdk/react/accordion";
 import { Button } from "@ui-sdk/react/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Listbox, ListboxItem, ListboxItemIndicator } from "@ui-sdk/react/listbox";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
+import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import {
   DRONE_PART_IDS,
   FLIGHT_CHECK_IDS,
@@ -159,25 +160,36 @@ export function BuildStageTracker() {
   const stages = getBuildStages(assembly, getOperationContext(stackLayers));
   const current = getCurrentBuildStage(stages);
   return (
-    <ol className="stage-tracker" aria-label="Этапы сборки">
+    <SegmentedControl
+      className="stage-tracker"
+      aria-label="Этапы сборки"
+      value={current}
+      // The marker follows build progress, not the press: a press only opens the stage's panel section.
+      onValueChange={(_next, details) => details.cancel()}
+    >
+      <SegmentedControlIndicator />
       {stages.map((stage, index) => (
-        <li key={stage.id} className={`${stage.complete ? "complete" : ""}${stage.id === current ? " current" : ""}`}>
-          <Button
-            onClick={() => setActiveSection(STAGE_SECTIONS[stage.id])}
-            aria-current={stage.id === current ? "step" : undefined}
-            aria-label={isExam
-              ? `Этап ${index + 1} из ${stages.length}: ${stage.label}${stage.complete ? ", завершён" : ""}`
-              : `Этап ${index + 1} из ${stages.length}: ${stage.label}, выполнено ${stage.done} из ${stage.total}`}
-            data-stage={stage.id}
-            data-complete={stage.complete}
-          >
-            <span className="stage-index" aria-hidden="true">{stage.complete ? <Check size={12} /> : index + 1}</span>
+        <SegmentedControlItem
+          key={stage.id}
+          value={stage.id}
+          className={stage.complete ? "complete" : undefined}
+          onClick={() => setActiveSection(STAGE_SECTIONS[stage.id])}
+          aria-current={stage.id === current ? "step" : undefined}
+          aria-label={isExam
+            ? `Этап ${index + 1} из ${stages.length}: ${stage.label}${stage.complete ? ", завершён" : ""}`
+            : `Этап ${index + 1} из ${stages.length}: ${stage.label}, выполнено ${stage.done} из ${stage.total}`}
+          data-stage={stage.id}
+          data-complete={stage.complete}
+        >
+          <span className="stage-title">
+            <span className="stage-number">{stage.complete ? <Check size={13} /> : index + 1}</span>
+            <span className="stage-dot" aria-hidden="true">·</span>
             <span className="stage-label">{stage.label}</span>
-            {!isExam && <small>{stage.done}/{stage.total}</small>}
-          </Button>
-        </li>
+          </span>
+          {!isExam && <small>{stage.done}/{stage.total}</small>}
+        </SegmentedControlItem>
       ))}
-    </ol>
+    </SegmentedControl>
   );
 }
 

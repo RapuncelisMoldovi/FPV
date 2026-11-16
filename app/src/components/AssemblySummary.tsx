@@ -7,7 +7,7 @@ import {
   AlertDialogTitle,
 } from "@ui-sdk/react/alert-dialog";
 import { Button } from "@ui-sdk/react/button";
-import { TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "./icons";
 import { isDroneFlightReady } from "../../../features/free-assembly/free-assembly.js";
 import {
   ASSEMBLY_MODE_LABELS,

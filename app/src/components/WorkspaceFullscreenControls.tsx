@@ -1,4 +1,4 @@
-import { Maximize2, Minimize2, PanelRightClose, PanelRightOpen } from "lucide-react";
+import { Maximize2, Minimize2, PanelRightClose, PanelRightOpen } from "./icons";
 import { Toggle, ToggleIcon } from "@ui-sdk/react/toggle";
 import { ToolbarGroup } from "@ui-sdk/react/toolbar";
 import type { ImmersiveWorkspace } from "./use-immersive-workspace";
@@ -19,7 +19,7 @@ export function WorkspaceFullscreenControls({ workspace }: { workspace: Immersiv
           <ToggleIcon>
             {panelsVisible ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
           </ToggleIcon>
-          Панели
+          <span>Панели</span>
         </Toggle>
       )}
       <Toggle
@@ -33,7 +33,7 @@ export function WorkspaceFullscreenControls({ workspace }: { workspace: Immersiv
         <ToggleIcon>
           {active ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
         </ToggleIcon>
-        Полный экран
+        <span>Полный экран</span>
         <kbd>{active ? "Esc" : "F"}</kbd>
       </Toggle>
       <span className="sr-only" role="status">

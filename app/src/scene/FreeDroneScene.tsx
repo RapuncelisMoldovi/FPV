@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Html, OrbitControls } from "@react-three/drei";
-import { Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff } from "../components/icons";
 import { Toggle, ToggleIcon } from "@ui-sdk/react/toggle";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { CatmullRomCurve3, DoubleSide, ExtrudeGeometry, MathUtils, Plane, Raycaster, Shape, TubeGeometry, Vector2, Vector3, type Object3D } from "three";
@@ -942,13 +942,13 @@ export function FreeDroneScene({ camera }: { camera: CameraPreset }) {
               title={solderFocus ? "Вернуть детали и компоненты на сцену" : "Убрать детали вокруг платы и компоненты, которые закрывают площадки"}
             >
               <ToggleIcon>{solderFocus ? <Eye size={15} /> : <EyeOff size={15} />}</ToggleIcon>
-              Фокус пайки
+              <span>Фокус пайки</span>
             </Toggle>
           )}
           {topPlateInstalled && !solderView && (
             <Toggle className="scene-plate-toggle" pressed={topPlateHidden} onPressedChange={() => toggleTopPlateHidden()} aria-label="Верхняя пластина">
               <ToggleIcon>{topPlateHidden ? <Eye size={15} /> : <EyeOff size={15} />}</ToggleIcon>
-              Верхняя пластина
+              <span>Верхняя пластина</span>
             </Toggle>
           )}
         </div>

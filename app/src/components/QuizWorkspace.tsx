@@ -1,4 +1,4 @@
-import { ListChecks } from "lucide-react";
+import { ListChecks } from "./icons";
 import { getFlightStack } from "../config/flight-stacks";
 import { useStackStore } from "../store/stack-store";
 import { useWorkspaceStore } from "../store/workspace-store";

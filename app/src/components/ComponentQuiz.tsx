@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowRight, ListChecks, RotateCcw, TriangleAlert } from "lucide-react";
+import { ArrowRight, ListChecks, RotateCcw, TriangleAlert } from "./icons";
 import { Button } from "@ui-sdk/react/button";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { MISTAKE_LABELS, MISTAKE_TYPES } from "../../../features/free-assembly/mistakes.js";

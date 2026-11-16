@@ -1,11 +1,10 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Camera, RotateCcw, Settings2, Undo2, Wrench } from "lucide-react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Camera, RotateCcw, Settings2, Undo2, Wrench } from "./icons";
 import {
   SegmentedControl,
   SegmentedControlIndicator,
   SegmentedControlItem,
 } from "@ui-sdk/react/segmented-control";
-import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { Button } from "@ui-sdk/react/button";
 import { Toolbar, ToolbarGroup, ToolbarSeparator } from "@ui-sdk/react/toolbar";
 import { getFlightStack } from "../config/flight-stacks";
@@ -143,29 +142,48 @@ export function FreeAssembly() {
       </section>
       <aside className="lesson-sidebar free-assembly-sidebar">
         <NextStepHint />
-        <Tabs
-          className="panel-tabs"
-          value={activeSection}
-          onValueChange={(next) => { if (isPanelSection(next)) setActiveSection(next); }}
-        >
-          <TabsList className="panel-sections" aria-label="Разделы панели">
+        <div className="panel-tabs">
+          <SegmentedControl
+            className="panel-sections"
+            aria-label="Разделы панели"
+            value={activeSection}
+            onValueChange={(next) => { if (isPanelSection(next)) setActiveSection(next); }}
+          >
+            <SegmentedControlIndicator />
             {PANEL_SECTIONS.map((section) => (
-              <TabsTab key={section} value={section} data-section-tab={section}>
+              <SegmentedControlItem key={section} value={section} data-section-tab={section} aria-controls={`panel-section-${section}`}>
                 <span>{SECTION_LABELS[section]}</span>
                 <small>{sectionProgress[section]}</small>
-              </TabsTab>
+              </SegmentedControlItem>
             ))}
-          </TabsList>
-          <TabsPanel className="panel-section" value="parts" keepMounted data-panel-section="parts"><FreePartsPanel /></TabsPanel>
-          <TabsPanel className="panel-section" value="wiring" keepMounted data-panel-section="wiring"><WiringPanel /></TabsPanel>
-          <TabsPanel className="panel-section" value="harness" keepMounted data-panel-section="harness"><HarnessPanel /></TabsPanel>
-          <TabsPanel className="panel-section" value="launch" keepMounted data-panel-section="launch"><PreflightPanel /><MistakeCounter /></TabsPanel>
-        </Tabs>
+          </SegmentedControl>
+          {/* Every section stays mounted, so its state and the controls the scene refers to survive a switch. */}
+          {PANEL_SECTIONS.map((section) => (
+            <div
+              key={section}
+              id={`panel-section-${section}`}
+              className="panel-section"
+              role="group"
+              aria-label={SECTION_LABELS[section]}
+              hidden={activeSection !== section}
+              data-panel-section={section}
+            >
+              {SECTION_CONTENT[section]}
+            </div>
+          ))}
+        </div>
       </aside>
       <AssemblySummary />
     </main>
   );
 }
+
+const SECTION_CONTENT: Record<PanelSection, ReactNode> = {
+  parts: <FreePartsPanel />,
+  wiring: <WiringPanel />,
+  harness: <HarnessPanel />,
+  launch: <><PreflightPanel /><MistakeCounter /></>,
+};
 
 function isPanelSection(value: string | null): value is PanelSection {
   return value === "parts" || value === "wiring" || value === "harness" || value === "launch";

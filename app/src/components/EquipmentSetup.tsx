@@ -11,8 +11,8 @@ import {
   Video,
   Waves,
   Wrench,
-  type LucideIcon,
-} from "lucide-react";
+  type AppIcon,
+} from "./icons";
 import {
   EQUIPMENT_GROUPS,
   getEquipmentOption,
@@ -28,7 +28,7 @@ import { Button } from "@ui-sdk/react/button";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { StackSelector } from "./StackSelector";
 
-const CATEGORY_ICONS: Record<EquipmentCategoryId, LucideIcon> = {
+const CATEGORY_ICONS: Record<EquipmentCategoryId, AppIcon> = {
   frame: Box,
   motors: RotateCcw,
   camera: Camera,

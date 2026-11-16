@@ -1,7 +1,8 @@
 import { useEffect } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { ArrowDownToLine, ArrowUpFromLine, Cable, Check, Droplet, Lock, LockOpen, Minus, Nut, RotateCw, TriangleAlert, Waves, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, Cable, Check, Droplet, Lock, LockOpen, Minus, Nut, RotateCw, TriangleAlert, Waves, X } from "./icons";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
+import { Separator } from "@ui-sdk/react/separator";
 import { Toggle, ToggleIcon } from "@ui-sdk/react/toggle";
 import { DRONE_PART_LABELS, getPartInstallOptions, getPartOperation } from "../../../features/free-assembly/free-assembly.js";
 import { describeBlockReason } from "../../../features/free-assembly/mistakes.js";
@@ -115,6 +116,7 @@ export function PartOperationCard() {
           ))}
         </div>
       )}
+      {installed && <Separator className="part-operation-separator" />}
       {installed && (
         <div className="part-operation-secondary">
           <Toggle
@@ -125,7 +127,7 @@ export function PartOperationCard() {
             title={locked ? "Разблокировать для демонтажа" : "Заблокировать от случайного снятия"}
           >
             <ToggleIcon>{locked ? <Lock size={15} /> : <LockOpen size={15} />}</ToggleIcon>
-            <span>Замок детали</span>
+            <span>{locked ? "Разблокировать" : "Заблокировать"}</span>
           </Toggle>
           <Button
             className="secondary-action part-remove"

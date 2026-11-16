@@ -1,4 +1,4 @@
-import { Cable, Check, CircleHelp, Flame, Network, Shrink } from "lucide-react";
+import { Cable, Check, CircleHelp, Flame, Network, Shrink } from "./icons";
 import { Button } from "@ui-sdk/react/button";
 import { Toggle, ToggleIcon } from "@ui-sdk/react/toggle";
 import { ChoiceSelect } from "./choice-select";
@@ -134,7 +134,7 @@ export function WiringPanel() {
                   disabled={soldered || !xt60Contacts[lead]}
                   aria-label={`Припаять ${name} к XT60`}
                 >
-                  <Flame size={15} /> {soldered ? "Припаян" : "Припаять"}
+                  <Flame size={15} /> <span>{soldered ? "Припаян" : "Припаять"}</span>
                 </Button>
               </div>
             );
@@ -224,7 +224,7 @@ export function WiringPanel() {
         title={schemeVisible ? "Скрыть подписи пайки" : "Подписать все пайки на плате"}
       >
         <ToggleIcon><Network size={16} /></ToggleIcon>
-        {`Схема соединений (${solderedCount})`}
+        <span>{`Схема соединений (${solderedCount})`}</span>
       </Toggle>
     </section>
   );

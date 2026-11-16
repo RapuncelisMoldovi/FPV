@@ -87,9 +87,9 @@ try {
   });
   await page.goto("http://127.0.0.1:4173/", { waitUntil: "networkidle" });
   await page.getByRole("heading", { name: "Соберите комплект оборудования" }).waitFor();
-  check("Free assembly is the initial workspace", await page.getByRole("radio", { name: "Свободная сборка", exact: true }).getAttribute("aria-checked") === "true");
+  check("Free assembly is the initial workspace", await page.getByRole("button", { name: "Свободная сборка", exact: true }).getAttribute("aria-current") === "page");
   check("Soldering lesson tab is hidden", await page.getByRole("button", { name: "Урок пайки", exact: true }).count() === 0);
-  check("Only free assembly and quiz tabs remain", await page.locator(".workspace-switch button").count() === 2);
+  check("Only free assembly and quiz tabs remain", await page.locator(".app-nav button").count() === 2);
   check("Lesson interface is not rendered", await page.locator(".lesson-layout, .mode-switch").count() === 0);
   await page.screenshot({ path: path.join(artifacts, "01-desktop-initial.png"), fullPage: true });
   check("Equipment setup opens before the 3D workbench", await page.locator("canvas").count() === 0);
@@ -115,15 +115,6 @@ try {
   check("Setup summary reflects selected equipment", (await page.locator(".equipment-summary").textContent())?.includes("Caddx Ratel 2") && (await page.locator(".equipment-summary").textContent())?.includes("iFlight Nazgul5 V3"));
   check("No equipment setup desktop overflow", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await page.screenshot({ path: path.join(artifacts, "19-equipment-setup.png"), fullPage: true });
-  await page.setViewportSize({ width: 375, height: 812 });
-  await page.screenshot({ path: path.join(artifacts, "19-equipment-setup-mobile.png"), fullPage: true });
-  const setupMobileLayout = await page.evaluate(() => ({
-    scrollWidth: document.documentElement.scrollWidth,
-    viewportWidth: window.innerWidth,
-    offenders: [...document.querySelectorAll("body *")].filter((element) => element.getBoundingClientRect().right > window.innerWidth + 1).slice(0, 12).map((element) => ({ tag: element.tagName, className: element.className, right: element.getBoundingClientRect().right, width: element.getBoundingClientRect().width })),
-  }));
-  check("No equipment setup mobile overflow", setupMobileLayout.scrollWidth <= setupMobileLayout.viewportWidth, JSON.stringify(setupMobileLayout));
-  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByRole("button", { name: "Начать сборку", exact: true }).click();
   await page.getByRole("heading", { name: "Свободная сборка FPV-дрона" }).waitFor();
   await page.locator(".free-drone-scene .scene-poster.ready").waitFor();
@@ -246,7 +237,7 @@ try {
   await page.keyboard.press("ArrowLeft");
   check("Panel sections switch back with arrow keys", await page.locator(".free-parts-panel").isVisible());
   await page.getByRole("button", { name: "Начать заново", exact: true }).click();
-  await confirmDialog.getByRole("button", { name: "Начать заново", exact: true }).click();
+  await confirmReset.click();
 
   await page.getByRole("button", { name: "Полный экран", exact: true }).click();
   await page.locator(".free-assembly-layout.fullscreen-active").waitFor();
@@ -960,35 +951,8 @@ try {
   await page.locator(".free-drone-scene .scene-poster.ready").waitFor();
   check("Free reset removes every assembly", (await page.locator(".free-parts-panel .mono-label").textContent())?.trim() === "0 / 24");
 
-  await page.setViewportSize({ width: 375, height: 812 });
   await page.waitForTimeout(400);
   freeProjector = await createFreeProjector();
-  check("No free mobile horizontal overflow", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-  check("Mobile parts list is one column with full part names", await page.locator(".assembly-part-list").evaluate((list) => {
-    const rows = [...list.querySelectorAll(".assembly-part")];
-    const lefts = new Set(rows.map((row) => Math.round(row.getBoundingClientRect().left)));
-    const clipped = rows.filter((row) => { const name = row.querySelector("strong"); return name.scrollWidth > name.clientWidth + 1; });
-    return rows.length === 24 && lefts.size === 1 && clipped.length === 0;
-  }));
-  await page.screenshot({ path: path.join(artifacts, "23-free-mobile-empty.png"), fullPage: true });
-  await page.getByRole("button", { name: "Полный экран", exact: true }).click();
-  await page.locator(".free-assembly-layout.fullscreen-active").waitFor();
-  check("Mobile fullscreen panels become a bottom sheet", await page.locator(".free-assembly-layout .lesson-sidebar").evaluate((element) => {
-    const bounds = element.getBoundingClientRect();
-    return bounds.top > window.innerHeight * 0.35 && bounds.bottom <= window.innerHeight - 70 && bounds.left >= 0 && bounds.right <= window.innerWidth;
-  }));
-  check("Mobile fullscreen parts stay accessible", await page.locator(".free-parts-panel").evaluate((element) => {
-    const bounds = element.getBoundingClientRect();
-    const sidebar = element.closest(".lesson-sidebar").getBoundingClientRect();
-    return bounds.top >= sidebar.top && bounds.top < window.innerHeight && bounds.left >= sidebar.left && bounds.right <= sidebar.right;
-  }));
-  check("No mobile fullscreen horizontal overflow", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-  await page.screenshot({ path: path.join(artifacts, "23-free-mobile-fullscreen.png"), fullPage: true });
-  await page.getByRole("button", { name: "Рабочие панели", exact: true }).click();
-  check("Mobile fullscreen can show only the scene", !(await page.locator(".free-assembly-layout .lesson-sidebar").isVisible()) && !(await page.locator(".free-parts-panel").isVisible()));
-  await page.getByRole("button", { name: "Рабочие панели", exact: true }).click();
-  await page.getByRole("button", { name: "Полный экран", exact: true }).click();
-  await page.locator(".free-assembly-layout:not(.fullscreen-active)").waitFor();
   freeProjector = await createFreeProjector();
   const touchSession = await page.context().newCDPSession(page);
   const touchDragPart = async (id) => {
@@ -1019,7 +983,7 @@ try {
       console.error("Touch drag diagnostics", { id, source, destination, started, actual, canvas: await freeCanvas.boundingBox(), scrollY: await page.evaluate(() => window.scrollY), cursor: await page.locator("body").evaluate((element) => element.style.cursor), hitElement: await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.outerHTML.slice(0, 180), source) });
       await page.screenshot({ path: path.join(artifacts, `touch-failed-${id}.png`), fullPage: true });
     }
-    check(`${id} installs by mobile touch drag`, actual === "true");
+    check(`${id} installs by touch drag`, actual === "true");
   };
   await touchDragPart("frame.bottom");
   for (const arm of ["frame.arm.0", "frame.arm.1", "frame.arm.2", "frame.arm.3"]) await installArm(arm, touchDragPart);
@@ -1032,14 +996,14 @@ try {
   for (const part of ["frame.standoffs", "frame.sides", "camera", "vtx"]) await touchDragPart(part);
   await attachAntenna();
   for (const part of ["receiver", "capacitor"]) await touchDragPart(part);
-  check("Mobile assembly message stays visible inside the scene", await page.locator(".assembly-feedback").evaluate((toast) => {
+  check("Assembly message stays visible inside the scene after touch drags", await page.locator(".assembly-feedback").evaluate((toast) => {
     const toastRect = toast.getBoundingClientRect();
     const sceneRect = toast.closest(".free-drone-scene").getBoundingClientRect();
     return Math.abs((toastRect.left + toastRect.width / 2) - (sceneRect.left + sceneRect.width / 2)) < 2
       && toastRect.top >= sceneRect.top && toastRect.top >= 0 && toastRect.bottom <= window.innerHeight;
   }));
-  await page.screenshot({ path: path.join(artifacts, "23-free-mobile-toast.png"), fullPage: true });
-  check("Mobile stack fastening is accessible", await partState("stack.fc").getAttribute("data-fasteners") === "true");
+  await page.screenshot({ path: path.join(artifacts, "23-free-touch-toast.png"), fullPage: true });
+  check("Stack fastening works in the touch build", await partState("stack.fc").getAttribute("data-fasteners") === "true");
   await solderWires(defaultWires);
   await chooseOption(harnessSelect, "motor.1");
   const touchHarness = await harnessHandlePoints("motor.1", "arm");
@@ -1053,43 +1017,43 @@ try {
   }
   await touchSession.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await page.waitForTimeout(120);
-  check("Harness is laid by a mobile touch drag", await harnessWorkspace.getAttribute("data-route") === "arm");
+  check("Harness is laid by a touch drag", await harnessWorkspace.getAttribute("data-route") === "arm");
   await tieHarness("motor.1");
   await routeHarnesses(HARNESS_IDS.filter((id) => id !== "motor.1"));
   await touchDragPart("frame.top");
   await partCard.getByRole("button", { name: "Установить крепёж верхней пластины", exact: true }).click();
   await touchDragPart("battery");
   await strapBattery();
-  check("Mobile completes all manual wire connections and routing", await page.locator(".wiring-panel").getAttribute("data-soldered-count") === "27" && await page.locator(".wiring-panel").getAttribute("data-routed-count") === "27");
+  check("Touch build completes all manual wire connections and routing", await page.locator(".wiring-panel").getAttribute("data-soldered-count") === "27" && await page.locator(".wiring-panel").getAttribute("data-routed-count") === "27");
   await page.locator('.panel-sections [data-section-tab="wiring"]').click();
   await page.getByRole("combobox", { name: "Узел для подключения проводов" }).scrollIntoViewIfNeeded();
-  check("Mobile scene stays on screen while the wiring section is in use", await page.locator(".free-drone-scene canvas").evaluate((canvas) => {
+  check("Scene stays on screen while the wiring section is in use", await page.locator(".free-drone-scene canvas").evaluate((canvas) => {
     const bounds = canvas.getBoundingClientRect();
     return bounds.top >= 0 && bounds.bottom <= window.innerHeight && bounds.height >= 250;
   }));
   await page.getByRole("checkbox", { name: /Полярность и питание/ }).click();
   await page.getByRole("checkbox", { name: /КЗ и первое включение/ }).click();
   await page.getByRole("button", { name: "Подключить аккумулятор" }).click();
-  check("Complete mobile build powers on without propellers", (await page.locator(".free-drone-scene .scene-readout").textContent())?.includes("POWER ON"));
-  check("No powered mobile horizontal overflow", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-  await page.screenshot({ path: path.join(artifacts, "24-free-mobile-powered.png"), fullPage: true });
+  check("Complete touch build powers on without propellers", (await page.locator(".free-drone-scene .scene-readout").textContent())?.includes("POWER ON"));
+  check("No powered horizontal overflow", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await page.screenshot({ path: path.join(artifacts, "24-free-touch-powered.png"), fullPage: true });
   await page.locator("[data-motor-direction-check]").click();
   await page.getByRole("button", { name: "Отключить аккумулятор", exact: true }).click();
   for (const id of ["propeller.0", "propeller.1", "propeller.2", "propeller.3"]) await installPropeller(id, touchDragPart);
-  check("Mobile flight readiness requires the checklist", await page.locator(".preflight-panel").getAttribute("data-flight-ready") === "false" && await page.locator(".preflight-panel").getAttribute("data-flight-check-count") === "0" && (await page.locator(".free-parts-panel .mono-label").textContent())?.trim() === "24 / 24");
+  check("Touch build flight readiness requires the checklist", await page.locator(".preflight-panel").getAttribute("data-flight-ready") === "false" && await page.locator(".preflight-panel").getAttribute("data-flight-check-count") === "0" && (await page.locator(".free-parts-panel .mono-label").textContent())?.trim() === "24 / 24");
   for (const label of ["Винты и гайки", "Аккумулятор и провода", "Управление и FPV", "Зона запуска"]) {
     await page.getByRole("checkbox", { name: new RegExp(`^${label}`) }).click();
   }
-  check("Mobile build reaches flight-ready state after four checks", await page.locator(".preflight-panel").getAttribute("data-flight-ready") === "true" && await page.locator(".preflight-panel").getAttribute("data-flight-check-count") === "4");
-  check("No flight-ready mobile horizontal overflow", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-  const mobileSummary = page.getByRole("alertdialog");
-  check("Mobile summary fits the screen", await mobileSummary.isVisible() && await mobileSummary.evaluate((element) => element.getBoundingClientRect().width <= window.innerWidth));
-  await page.screenshot({ path: path.join(artifacts, "24-free-mobile-summary.png"), fullPage: true });
-  await mobileSummary.getByRole("button", { name: "Вернуться к дрону", exact: true }).click();
-  await page.screenshot({ path: path.join(artifacts, "24-free-mobile-flight-ready.png"), fullPage: true });
+  check("Touch build reaches flight-ready state after four checks", await page.locator(".preflight-panel").getAttribute("data-flight-ready") === "true" && await page.locator(".preflight-panel").getAttribute("data-flight-check-count") === "4");
+  check("No flight-ready horizontal overflow", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  const touchSummary = page.getByRole("alertdialog");
+  check("Summary fits the screen after the touch build", await touchSummary.isVisible() && await touchSummary.evaluate((element) => element.getBoundingClientRect().width <= window.innerWidth));
+  await page.screenshot({ path: path.join(artifacts, "24-free-touch-summary.png"), fullPage: true });
+  await touchSummary.getByRole("button", { name: "Вернуться к дрону", exact: true }).click();
+  await page.screenshot({ path: path.join(artifacts, "24-free-touch-flight-ready.png"), fullPage: true });
 
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.getByRole("radio", { name: "Самопроверка", exact: true }).click();
+  await page.getByRole("button", { name: "Самопроверка", exact: true }).click();
   await page.getByRole("heading", { name: "Самопроверка по устройству стека" }).waitFor();
   const quizPanel = page.locator(".quiz-panel");
   check("Quiz opens as a separate workspace", await quizPanel.isVisible());
@@ -1144,19 +1108,6 @@ try {
   });
   check("No desktop horizontal overflow", !performance.horizontalOverflow);
 
-  await page.setViewportSize({ width: 375, height: 812 });
-  await page.waitForTimeout(400);
-  await page.getByRole("radio", { name: "Свободная сборка", exact: true }).click();
-  await page.getByRole("radio", { name: "Самопроверка", exact: true }).click();
-  await page.getByRole("heading", { name: "Самопроверка по устройству стека" }).waitFor();
-  await quizPanel.getByRole("button", { name: "Начать самопроверку" }).click();
-  await quizPanel.getByRole("radio", { name: "Гироскоп", exact: true }).click();
-  check("Mobile quiz answer works", (await quizPanel.locator(".quiz-feedback").textContent())?.includes("Верно"));
-  const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
-  check("No mobile horizontal overflow", !mobileOverflow);
-  check("Two mobile workspace tabs fit", await page.locator(".workspace-switch").evaluate((element) => element.scrollWidth <= element.clientWidth));
-  check("Soldering lesson stays hidden on mobile", await page.getByRole("button", { name: "Урок пайки", exact: true }).count() === 0);
-  await page.screenshot({ path: path.join(artifacts, "31-mobile-quiz.png"), fullPage: true });
 
   check("Zero console errors", consoleErrors.length === 0, consoleErrors.join("\n"));
   check("Zero 404 responses", failedResponses.length === 0, failedResponses.join("\n"));

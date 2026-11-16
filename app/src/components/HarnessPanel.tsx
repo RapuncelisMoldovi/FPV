@@ -1,4 +1,4 @@
-import { Check, Link2, Scissors, TriangleAlert } from "lucide-react";
+import { Check, Link2, Scissors, TriangleAlert } from "./icons";
 import { Button } from "@ui-sdk/react/button";
 import { ChoiceSelect } from "./choice-select";
 import {

@@ -1,4 +1,4 @@
-import { Layers3 } from "lucide-react";
+import { Layers3 } from "./icons";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { FLIGHT_STACKS, getFlightStack, type StackId } from "../config/flight-stacks";
 import { useStackStore } from "../store/stack-store";
