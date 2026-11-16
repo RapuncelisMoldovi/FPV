@@ -1,4 +1,12 @@
-import * as AlertDialog from "@radix-ui/react-alert-dialog";
+import {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "@ui-sdk/react/alert-dialog";
+import { Button } from "@ui-sdk/react/button";
 import { TriangleAlert } from "lucide-react";
 import { isDroneFlightReady } from "../../../features/free-assembly/free-assembly.js";
 import {
@@ -30,14 +38,13 @@ export function AssemblySummary() {
   const topMistakes = getTopMistakes(mistakes);
 
   return (
-    <AlertDialog.Root open onOpenChange={(nextOpen) => { if (!nextOpen) dismissSummary(); }}>
-      <AlertDialog.Portal>
-        <AlertDialog.Overlay className="confirm-overlay" />
-        <AlertDialog.Content className="confirm-dialog assembly-summary" data-mistake-count={mistakes.length}>
-          <AlertDialog.Title className="confirm-title">Дрон собран</AlertDialog.Title>
-          <AlertDialog.Description className="confirm-description">
-            {ASSEMBLY_MODE_LABELS[mode]} · время сборки {formatDuration(timer.elapsedMs)} · ошибок: {mistakes.length}
-          </AlertDialog.Description>
+    <AlertDialog open onOpenChange={(nextOpen) => { if (!nextOpen) dismissSummary(); }}>
+      <AlertDialogBackdrop className="confirm-overlay" />
+      <AlertDialogContent className="confirm-dialog assembly-summary" data-mistake-count={mistakes.length}>
+        <AlertDialogTitle className="confirm-title">Дрон собран</AlertDialogTitle>
+        <AlertDialogDescription className="confirm-description">
+          {ASSEMBLY_MODE_LABELS[mode]} · время сборки {formatDuration(timer.elapsedMs)} · ошибок: {mistakes.length}
+        </AlertDialogDescription>
           {mistakes.length === 0 ? (
             <p className="summary-clean">Ни одного отказа: порядок, крепёж и пайка выполнены без ошибок.</p>
           ) : (
@@ -56,22 +63,19 @@ export function AssemblySummary() {
                   <li key={type}>
                     <strong>{MISTAKE_LABELS[type]}</strong>
                     <span>{MISTAKE_EXPLANATIONS[type]}</span>
-                    <button type="button" className="secondary-action" onClick={() => openQuiz([type])} data-quiz-topic={type}>Вопросы по теме</button>
+                    <Button className="secondary-action" onClick={() => openQuiz([type])} data-quiz-topic={type}>Вопросы по теме</Button>
                   </li>
                 ))}
               </ol>
             </>
           )}
-          <div className="confirm-actions">
-            <AlertDialog.Cancel asChild>
-              <button type="button" className="secondary-action">Вернуться к дрону</button>
-            </AlertDialog.Cancel>
-            {/* Not an AlertDialog.Action: closing the dialog would mark the new build's summary as dismissed. */}
-            <button type="button" className="secondary-action confirm-primary" onClick={startAssembly}>Собрать ещё раз</button>
-          </div>
-        </AlertDialog.Content>
-      </AlertDialog.Portal>
-    </AlertDialog.Root>
+        <div className="confirm-actions">
+          <AlertDialogClose className="secondary-action">Вернуться к дрону</AlertDialogClose>
+          {/* Not a Close: closing here would mark the new build's summary as dismissed. */}
+          <Button className="secondary-action confirm-primary" onClick={startAssembly} data-agent-confirm="Начать новую сборку и сбросить результаты текущей" data-variant="solid">Собрать ещё раз</Button>
+        </div>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 

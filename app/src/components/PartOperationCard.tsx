@@ -1,9 +1,13 @@
+import { useEffect } from "react";
+import { Button } from "@ui-sdk/react/button";
 import { ArrowDownToLine, ArrowUpFromLine, Cable, Check, Droplet, Lock, LockOpen, Minus, Nut, RotateCw, TriangleAlert, Waves, X } from "lucide-react";
+import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
+import { Toggle, ToggleIcon } from "@ui-sdk/react/toggle";
 import { DRONE_PART_LABELS, getPartInstallOptions, getPartOperation } from "../../../features/free-assembly/free-assembly.js";
 import { describeBlockReason } from "../../../features/free-assembly/mistakes.js";
 import { getPartReference } from "../../../features/free-assembly/part-reference.js";
 import { getOperationContext, useFreeAssemblyStore } from "../store/free-assembly-store";
-import { focusPartListEntry, PART_CARD_ID } from "./part-card-focus";
+import { focusPartCardIfRequested, focusPartListEntry, PART_CARD_ID } from "./part-card-focus";
 
 /** Context card of the active part: its state, one main action and the reason the next step is blocked. */
 export function PartOperationCard() {
@@ -17,6 +21,9 @@ export function PartOperationCard() {
   const setPartInstalled = useFreeAssemblyStore((state) => state.setPartInstalled);
   const togglePartLock = useFreeAssemblyStore((state) => state.togglePartLock);
   const mode = useFreeAssemblyStore((state) => state.mode);
+  useEffect(() => {
+    if (activePartId) focusPartCardIfRequested();
+  }, [activePartId]);
   if (!activePartId) return null;
   const operation = getPartOperation(assembly, activePartId, getOperationContext(stackLayers));
   const { status, action, choice, checks } = operation;
@@ -46,15 +53,14 @@ export function PartOperationCard() {
     >
       <div className="part-operation-heading">
         <h3 id="part-operation-title">{DRONE_PART_LABELS[activePartId]}</h3>
-        <button
-          type="button"
+        <Button
           className="component-close"
           onClick={() => selectPart(null)}
           aria-label="Закрыть карточку детали"
           title="Закрыть карточку детали"
         >
           <X size={16} />
-        </button>
+        </Button>
       </div>
       <p className="part-operation-status" aria-live="polite">{status}</p>
       <div className="part-reference">
@@ -72,36 +78,32 @@ export function PartOperationCard() {
         </ul>
       )}
       {choice && (
-        <div className="part-operation-choice" role="group" aria-label={choice.label}>
+        <RadioGroup className="part-operation-choice" aria-label={choice.label} value={choice.selected} onValueChange={(next) => { if (next) choosePartOption(activePartId, next); }}>
           <span>{choice.label}</span>
           <div>
             {choice.options.map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                className={choice.selected === option.id ? "selected" : undefined}
-                onClick={() => choosePartOption(activePartId, option.id)}
-                aria-pressed={choice.selected === option.id}
-              >
+              <label className="part-operation-choice-option" key={option.id}>
+                <Radio value={option.id}>
+                  <RadioIndicator />
+                </Radio>
                 {option.label}
-              </button>
+              </label>
             ))}
           </div>
-        </div>
+        </RadioGroup>
       )}
       {action && (
-        <button type="button" className="part-operation-action" onClick={() => runPartOperation(activePartId)}>
+        <Button className="part-operation-action" onClick={() => runPartOperation(activePartId)}>
           <ActionIcon size={16} />
           <span>{action.label}</span>
-        </button>
+        </Button>
       )}
       {installOptions.length > 0 && (
         <div className={installOptions[0]?.mountId ? "part-operation-install several" : "part-operation-install"} role="group" aria-label="Установка без перетаскивания">
           {installOptions[0]?.mountId && <span>На мотор</span>}
           {installOptions.map((option) => (
-            <button
+            <Button
               key={option.mountId ?? "own"}
-              type="button"
               className="part-operation-action"
               data-install={option.mountId ?? "own"}
               onClick={() => setPartInstalled(activePartId, true, option.mountId)}
@@ -109,25 +111,23 @@ export function PartOperationCard() {
               title={option.mountId ? `Установить ${option.label.toLowerCase()}` : undefined}
             >
               {option.mountId ? <span>{Number(option.mountId.split(".")[1]) + 1}</span> : <><ArrowDownToLine size={16} /><span>{option.label}</span></>}
-            </button>
+            </Button>
           ))}
         </div>
       )}
       {installed && (
         <div className="part-operation-secondary">
-          <button
-            type="button"
+          <Toggle
             className={locked ? "secondary-action part-lock locked" : "secondary-action part-lock"}
-            onClick={() => togglePartLock(activePartId)}
-            aria-label={`${locked ? "Разблокировать" : "Заблокировать"}: ${label}`}
-            aria-pressed={locked}
+            pressed={locked}
+            onPressedChange={() => togglePartLock(activePartId)}
+            aria-label={`Замок детали: ${label}`}
             title={locked ? "Разблокировать для демонтажа" : "Заблокировать от случайного снятия"}
           >
-            {locked ? <Lock size={15} /> : <LockOpen size={15} />}
-            <span>{locked ? "Разблокировать" : "Заблокировать"}</span>
-          </button>
-          <button
-            type="button"
+            <ToggleIcon>{locked ? <Lock size={15} /> : <LockOpen size={15} />}</ToggleIcon>
+            <span>Замок детали</span>
+          </Toggle>
+          <Button
             className="secondary-action part-remove"
             onClick={() => setPartInstalled(activePartId, false)}
             disabled={locked}
@@ -135,7 +135,7 @@ export function PartOperationCard() {
           >
             <ArrowUpFromLine size={15} />
             <span>Снять с дрона</span>
-          </button>
+          </Button>
         </div>
       )}
       {rejection && (

@@ -1,40 +1,44 @@
 import { Maximize2, Minimize2, PanelRightClose, PanelRightOpen } from "lucide-react";
+import { Toggle, ToggleIcon } from "@ui-sdk/react/toggle";
+import { ToolbarGroup } from "@ui-sdk/react/toolbar";
 import type { ImmersiveWorkspace } from "./use-immersive-workspace";
 
 export function WorkspaceFullscreenControls({ workspace }: { workspace: ImmersiveWorkspace }) {
   const { active, panelsVisible, toggleFullscreen, togglePanels } = workspace;
   return (
-    <div className="workspace-fullscreen-controls">
+    <ToolbarGroup className="workspace-fullscreen-controls" aria-label="Отображение рабочего стола">
       {active && (
-        <button
-          type="button"
+        <Toggle
           className="fullscreen-panel-toggle"
-          onClick={togglePanels}
-          aria-label={panelsVisible ? "Скрыть рабочие панели" : "Показать рабочие панели"}
-          aria-pressed={!panelsVisible}
+          pressed={panelsVisible}
+          onPressedChange={() => togglePanels()}
+          aria-label="Рабочие панели"
           aria-keyshortcuts="p"
           title={`${panelsVisible ? "Скрыть" : "Показать"} рабочие панели · P`}
         >
-          {panelsVisible ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
-          <span>{panelsVisible ? "Скрыть панели" : "Показать панели"}</span>
-        </button>
+          <ToggleIcon>
+            {panelsVisible ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
+          </ToggleIcon>
+          Панели
+        </Toggle>
       )}
-      <button
-        type="button"
-        className={active ? "fullscreen-toggle active" : "fullscreen-toggle"}
-        onClick={() => void toggleFullscreen()}
-        aria-label={active ? "Выйти из полноэкранного режима" : "Развернуть 3D-сцену на весь экран"}
-        aria-pressed={active}
+      <Toggle
+        className="fullscreen-toggle"
+        pressed={active}
+        onPressedChange={() => { void toggleFullscreen(); }}
+        aria-label="Полный экран"
         aria-keyshortcuts={active ? "Escape" : "f"}
         title={active ? "Выйти из полноэкранного режима · Esc" : "Развернуть 3D-сцену · F"}
       >
-        {active ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
-        <span>{active ? "Выйти" : "Полный экран"}</span>
+        <ToggleIcon>
+          {active ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
+        </ToggleIcon>
+        Полный экран
         <kbd>{active ? "Esc" : "F"}</kbd>
-      </button>
+      </Toggle>
       <span className="sr-only" role="status">
         {active ? `Полноэкранный режим включён. Рабочие панели ${panelsVisible ? "показаны" : "скрыты"}.` : "Полноэкранный режим выключен."}
       </span>
-    </div>
+    </ToolbarGroup>
   );
 }

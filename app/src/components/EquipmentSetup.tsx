@@ -3,10 +3,9 @@ import {
   BatteryCharging,
   Box,
   Camera,
-  Check,
   Cpu,
   ExternalLink,
-  Radio,
+  Radio as RadioIcon,
   RotateCcw,
   TriangleAlert,
   Video,
@@ -25,6 +24,8 @@ import { getFlightStack } from "../config/flight-stacks";
 import { ASSEMBLY_MODE_LABELS, ASSEMBLY_MODES, type AssemblyMode } from "../../../features/free-assembly/mistakes.js";
 import { useFreeAssemblyStore } from "../store/free-assembly-store";
 import { useStackStore } from "../store/stack-store";
+import { Button } from "@ui-sdk/react/button";
+import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { StackSelector } from "./StackSelector";
 
 const CATEGORY_ICONS: Record<EquipmentCategoryId, LucideIcon> = {
@@ -33,7 +34,7 @@ const CATEGORY_ICONS: Record<EquipmentCategoryId, LucideIcon> = {
   camera: Camera,
   vtx: Video,
   antenna: Waves,
-  receiver: Radio,
+  receiver: RadioIcon,
   capacitor: BatteryCharging,
   battery: Battery,
 };
@@ -70,25 +71,25 @@ export function EquipmentSetup() {
               <fieldset className="equipment-group" key={group.id}>
                 <legend><Icon size={17} /> {group.label}</legend>
                 <p className="equipment-group-hint">{group.hint}</p>
-                <div className="equipment-options" role="group" aria-label={`Модель: ${group.label}`}>
-                  {group.options.map((option) => {
-                    const active = selected.id === option.id;
-                    return (
-                      <button
-                        type="button"
-                        key={option.id}
-                        className={active ? "equipment-option active" : "equipment-option"}
-                        onClick={() => setEquipment(group.id, option.id)}
-                        aria-pressed={active}
-                      >
-                        <span className="equipment-option-check">{active && <Check size={14} />}</span>
+                <RadioGroup
+                  className="equipment-options"
+                  aria-label={`Модель: ${group.label}`}
+                  value={equipment[group.id]}
+                  onValueChange={(next) => { if (next) setEquipment(group.id, next); }}
+                >
+                  {group.options.map((option) => (
+                    <label className="equipment-option" key={option.id}>
+                      <Radio value={option.id}>
+                        <RadioIndicator />
+                      </Radio>
+                      <span className="equipment-option-copy">
                         <strong>{option.name}</strong>
                         <small>{option.spec}</small>
                         <span>{option.description}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                      </span>
+                    </label>
+                  ))}
+                </RadioGroup>
                 <a className="equipment-source" href={selected.sourceUrl} target="_blank" rel="noreferrer">
                   Характеристики производителя <ExternalLink size={12} />
                 </a>
@@ -124,26 +125,29 @@ export function EquipmentSetup() {
           )}
           <fieldset className="assembly-mode" aria-describedby="assembly-mode-hint">
             <legend>Режим сборки</legend>
-            <div className="assembly-mode-options" role="group" aria-label="Режим сборки">
+            <RadioGroup
+              className="assembly-mode-options"
+              aria-label="Режим сборки"
+              value={mode}
+              onValueChange={(next) => { if (next === "training" || next === "exam") setMode(next); }}
+            >
               {ASSEMBLY_MODES.map((option) => (
-                <button
-                  type="button"
-                  key={option}
-                  className={mode === option ? "assembly-mode-option active" : "assembly-mode-option"}
-                  onClick={() => setMode(option)}
-                  aria-pressed={mode === option}
-                  data-mode={option}
-                >
-                  <strong>{ASSEMBLY_MODE_LABELS[option]}</strong>
-                  <small>{MODE_DESCRIPTIONS[option]}</small>
-                </button>
+                <label className="assembly-mode-option" key={option} data-mode={option}>
+                  <Radio value={option}>
+                    <RadioIndicator />
+                  </Radio>
+                  <span>
+                    <strong>{ASSEMBLY_MODE_LABELS[option]}</strong>
+                    <small>{MODE_DESCRIPTIONS[option]}</small>
+                  </span>
+                </label>
               ))}
-            </div>
+            </RadioGroup>
             <p id="assembly-mode-hint" className="assembly-mode-hint">Режим нельзя сменить посреди сборки: только вернувшись к комплектации.</p>
           </fieldset>
-          <button type="button" className="primary-action equipment-start" onClick={startAssembly}>
+          <Button className="primary-action equipment-start" onClick={startAssembly} data-variant="solid">
             <Wrench size={18} /> Начать сборку
-          </button>
+          </Button>
         </aside>
       </div>
     </main>

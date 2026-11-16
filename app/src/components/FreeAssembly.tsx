@@ -1,5 +1,13 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Camera, RotateCcw, Settings2, Undo2, Wrench } from "lucide-react";
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "@ui-sdk/react/segmented-control";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import { Button } from "@ui-sdk/react/button";
+import { Toolbar, ToolbarGroup, ToolbarSeparator } from "@ui-sdk/react/toolbar";
 import { getFlightStack } from "../config/flight-stacks";
 import {
   DRONE_PART_IDS,
@@ -79,8 +87,7 @@ export function FreeAssembly() {
           </div>
           <div className="free-heading-actions">
             <span className="prototype-badge" data-mode={mode}><Wrench size={13} /> {ASSEMBLY_MODE_LABELS[mode]} · {stack.brand} · {stack.model}</span>
-            <button
-              type="button"
+            <Button
               className="secondary-action equipment-edit"
               onClick={undo}
               disabled={!canUndo}
@@ -88,12 +95,12 @@ export function FreeAssembly() {
               aria-keyshortcuts="Control+Z"
             >
               <Undo2 size={15} /> Отменить
-            </button>
+            </Button>
             <ConfirmAction
               needsConfirmation={hasProgress}
               title="Начать сборку заново?"
               description="Все детали вернутся на стол, пайка и укладка жгутов будут сброшены. Комплектация сохранится."
-              confirmLabel="Начать заново"
+              confirmLabel="Сбросить сборку"
               onConfirm={startAssembly}
               className="secondary-action equipment-edit"
             >
@@ -103,7 +110,7 @@ export function FreeAssembly() {
               needsConfirmation={hasProgress}
               title="Вернуться к комплектации?"
               description="Текущая сборка будет сброшена: после выбора оборудования дрон собирается с нуля."
-              confirmLabel="К комплектации"
+              confirmLabel="Сбросить и выбрать оборудование"
               onConfirm={reset}
               className="secondary-action equipment-edit"
             >
@@ -116,41 +123,52 @@ export function FreeAssembly() {
         <Suspense fallback={<div className="scene-shell free-drone-scene"><ScenePoster /></div>}>
           <FreeDroneScene camera={camera} />
         </Suspense>
-        <div className="camera-toolbar" role="group" aria-label="Камеры свободной сборки">
-          <span className="camera-label" aria-hidden="true"><Camera size={17} /></span>
-          {FREE_CAMERA_BUTTONS.map(([id, label]) => (
-            <button type="button" key={id} className={camera === id ? "active" : ""} onClick={() => setCamera(id)} aria-pressed={camera === id}>
-              {label}
-            </button>
-          ))}
+        <Toolbar className="camera-toolbar" aria-label="Камеры свободной сборки">
+          <ToolbarGroup className="camera-view-group" aria-label="Ракурс камеры">
+            <span className="camera-label" aria-hidden="true"><Camera size={17} /></span>
+            <SegmentedControl
+              aria-label="Камера"
+              value={camera}
+              onValueChange={(next) => { if (next === "ISO" || next === "TOP") setCamera(next); }}
+            >
+              <SegmentedControlIndicator />
+              {FREE_CAMERA_BUTTONS.map(([id, label]) => (
+                <SegmentedControlItem key={id} value={id}>{label}</SegmentedControlItem>
+              ))}
+            </SegmentedControl>
+          </ToolbarGroup>
+          <ToolbarSeparator />
           <WorkspaceFullscreenControls workspace={immersiveWorkspace} />
-        </div>
+        </Toolbar>
       </section>
       <aside className="lesson-sidebar free-assembly-sidebar">
         <NextStepHint />
-        <div className="panel-sections" role="group" aria-label="Разделы панели">
-          {PANEL_SECTIONS.map((section) => (
-            <button
-              type="button"
-              key={section}
-              className={activeSection === section ? "active" : ""}
-              onClick={() => setActiveSection(section)}
-              aria-pressed={activeSection === section}
-              data-section-tab={section}
-            >
-              <span>{SECTION_LABELS[section]}</span>
-              <small>{sectionProgress[section]}</small>
-            </button>
-          ))}
-        </div>
-        <div className="panel-section" data-panel-section="parts" hidden={activeSection !== "parts"}><FreePartsPanel /></div>
-        <div className="panel-section" data-panel-section="wiring" hidden={activeSection !== "wiring"}><WiringPanel /></div>
-        <div className="panel-section" data-panel-section="harness" hidden={activeSection !== "harness"}><HarnessPanel /></div>
-        <div className="panel-section" data-panel-section="launch" hidden={activeSection !== "launch"}><PreflightPanel /><MistakeCounter /></div>
+        <Tabs
+          className="panel-tabs"
+          value={activeSection}
+          onValueChange={(next) => { if (isPanelSection(next)) setActiveSection(next); }}
+        >
+          <TabsList className="panel-sections" aria-label="Разделы панели">
+            {PANEL_SECTIONS.map((section) => (
+              <TabsTab key={section} value={section} data-section-tab={section}>
+                <span>{SECTION_LABELS[section]}</span>
+                <small>{sectionProgress[section]}</small>
+              </TabsTab>
+            ))}
+          </TabsList>
+          <TabsPanel className="panel-section" value="parts" keepMounted data-panel-section="parts"><FreePartsPanel /></TabsPanel>
+          <TabsPanel className="panel-section" value="wiring" keepMounted data-panel-section="wiring"><WiringPanel /></TabsPanel>
+          <TabsPanel className="panel-section" value="harness" keepMounted data-panel-section="harness"><HarnessPanel /></TabsPanel>
+          <TabsPanel className="panel-section" value="launch" keepMounted data-panel-section="launch"><PreflightPanel /><MistakeCounter /></TabsPanel>
+        </Tabs>
       </aside>
       <AssemblySummary />
     </main>
   );
+}
+
+function isPanelSection(value: string | null): value is PanelSection {
+  return value === "parts" || value === "wiring" || value === "harness" || value === "launch";
 }
 
 function isTextEntry(target: EventTarget | null): boolean {

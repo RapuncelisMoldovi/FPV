@@ -1,4 +1,5 @@
 import { Eye, EyeOff, X } from "lucide-react";
+import { Button } from "@ui-sdk/react/button";
 import { getBoardComponent } from "../config/board-components";
 import { useComponentStore } from "../store/component-store";
 import { useStackStore } from "../store/stack-store";
@@ -23,26 +24,23 @@ export function ComponentPanel() {
           <div className="component-description-heading">
             <span className="mono-label">{selectedVisible.category}</span>
             <div className="component-card-actions">
-              <button
-                type="button"
+              <Button
                 className="component-visibility"
                 onClick={() => toggleComponentVisibility(selectedVisible.id)}
                 aria-label={`Скрыть компонент: ${selectedVisible.label}`}
-                aria-pressed="false"
                 title="Скрыть компонент со сцены"
               >
                 <EyeOff size={15} />
                 <span>Скрыть</span>
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
                 className="component-close"
                 onClick={() => selectComponent(null)}
                 aria-label="Закрыть описание компонента"
                 title="Закрыть описание и снять фокус"
               >
                 <X size={16} />
-              </button>
+              </Button>
             </div>
           </div>
           <div className="component-description" aria-live="polite" aria-atomic="true">
@@ -61,15 +59,14 @@ export function ComponentPanel() {
             {hiddenComponents.map((component) => (
               <li key={component.id}>
                 <span>{component.label}</span>
-                <button
-                  type="button"
+                <Button
                   className="hidden-component-show"
                   onClick={() => showComponent(component.id)}
                   aria-label={`Показать компонент: ${component.label}`}
                   title="Вернуть компонент на 3D-сцену"
                 >
                   <Eye size={17} />
-                </button>
+                </Button>
               </li>
             ))}
           </ul>

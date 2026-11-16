@@ -1,5 +1,14 @@
 import type { ReactNode } from "react";
-import * as AlertDialog from "@radix-ui/react-alert-dialog";
+import { Button } from "@ui-sdk/react/button";
+import {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@ui-sdk/react/alert-dialog";
 
 interface ConfirmActionProps {
   /** Without it the action runs straight away; with it the user confirms first. */
@@ -14,29 +23,21 @@ interface ConfirmActionProps {
 
 export function ConfirmAction({ needsConfirmation, title, description, confirmLabel, onConfirm, className, children }: ConfirmActionProps) {
   if (!needsConfirmation) {
-    return <button type="button" className={className} onClick={onConfirm}>{children}</button>;
+    return <Button className={className} onClick={onConfirm}>{children}</Button>;
   }
 
   return (
-    <AlertDialog.Root>
-      <AlertDialog.Trigger asChild>
-        <button type="button" className={className}>{children}</button>
-      </AlertDialog.Trigger>
-      <AlertDialog.Portal>
-        <AlertDialog.Overlay className="confirm-overlay" />
-        <AlertDialog.Content className="confirm-dialog">
-          <AlertDialog.Title className="confirm-title">{title}</AlertDialog.Title>
-          <AlertDialog.Description className="confirm-description">{description}</AlertDialog.Description>
-          <div className="confirm-actions">
-            <AlertDialog.Cancel asChild>
-              <button type="button" className="secondary-action">Отмена</button>
-            </AlertDialog.Cancel>
-            <AlertDialog.Action asChild>
-              <button type="button" className="secondary-action confirm-danger" onClick={onConfirm}>{confirmLabel}</button>
-            </AlertDialog.Action>
-          </div>
-        </AlertDialog.Content>
-      </AlertDialog.Portal>
-    </AlertDialog.Root>
+    <AlertDialog>
+      <AlertDialogTrigger className={className}>{children}</AlertDialogTrigger>
+      <AlertDialogBackdrop className="confirm-overlay" />
+      <AlertDialogContent className="confirm-dialog">
+        <AlertDialogTitle className="confirm-title">{title}</AlertDialogTitle>
+        <AlertDialogDescription className="confirm-description">{description}</AlertDialogDescription>
+        <div className="confirm-actions">
+          <AlertDialogClose className="secondary-action">Отмена</AlertDialogClose>
+          <AlertDialogClose className="secondary-action confirm-danger" value="confirm" action={onConfirm} data-agent-confirm={description} data-variant="destructive">{confirmLabel}</AlertDialogClose>
+        </div>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

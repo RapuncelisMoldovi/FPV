@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Html, OrbitControls } from "@react-three/drei";
 import { Eye, EyeOff } from "lucide-react";
+import { Toggle, ToggleIcon } from "@ui-sdk/react/toggle";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { CatmullRomCurve3, DoubleSide, ExtrudeGeometry, MathUtils, Plane, Raycaster, Shape, TubeGeometry, Vector2, Vector3, type Object3D } from "three";
 import {
@@ -318,6 +319,10 @@ function WiringTargets() {
   useEffect(() => () => {
     if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
   }, []);
+  useEffect(() => {
+    document.body.style.cursor = hoveredKey ? "pointer" : "default";
+    return () => { document.body.style.cursor = "default"; };
+  }, [hoveredKey]);
   const config = getFlightStack(selectedStackId);
   const wire = getDroneWireDefinitions(config).find((item) => item.id === selectedWireId);
   if (!wire || solderedWires[wire.id]) return null;
@@ -328,14 +333,12 @@ function WiringTargets() {
     if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
     hideTimer.current = null;
     setHoveredKey(key);
-    document.body.style.cursor = "pointer";
   };
   const hideMarker = (key: string) => {
     if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
     hideTimer.current = window.setTimeout(() => {
       hideTimer.current = null;
       setHoveredKey((current) => (current === key ? null : current));
-      document.body.style.cursor = "default";
     }, 180);
   };
   return (
@@ -928,25 +931,25 @@ export function FreeDroneScene({ camera }: { camera: CameraPreset }) {
       {(wiringBenchReady || (topPlateInstalled && !solderView)) && (
         <div className="scene-view-toggles">
           {wiringBenchReady && (
-            <button
-              type="button"
+            <Toggle
               className="scene-plate-toggle"
-              onClick={() => {
+              pressed={solderFocus}
+              onPressedChange={() => {
                 if (!solderFocus) useComponentStore.getState().selectComponent(null);
                 toggleSolderFocus();
               }}
-              aria-pressed={solderFocus}
+              aria-label="Фокус пайки"
               title={solderFocus ? "Вернуть детали и компоненты на сцену" : "Убрать детали вокруг платы и компоненты, которые закрывают площадки"}
             >
-              {solderFocus ? <Eye size={15} /> : <EyeOff size={15} />}
-              {solderFocus ? "Показать детали" : "Скрыть лишнее"}
-            </button>
+              <ToggleIcon>{solderFocus ? <Eye size={15} /> : <EyeOff size={15} />}</ToggleIcon>
+              Фокус пайки
+            </Toggle>
           )}
           {topPlateInstalled && !solderView && (
-            <button type="button" className="scene-plate-toggle" onClick={toggleTopPlateHidden} aria-pressed={topPlateHidden}>
-              {topPlateHidden ? <Eye size={15} /> : <EyeOff size={15} />}
-              {topPlateHidden ? "Показать верхнюю пластину" : "Скрыть верхнюю пластину"}
-            </button>
+            <Toggle className="scene-plate-toggle" pressed={topPlateHidden} onPressedChange={() => toggleTopPlateHidden()} aria-label="Верхняя пластина">
+              <ToggleIcon>{topPlateHidden ? <Eye size={15} /> : <EyeOff size={15} />}</ToggleIcon>
+              Верхняя пластина
+            </Toggle>
           )}
         </div>
       )}

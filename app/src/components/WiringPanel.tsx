@@ -1,4 +1,7 @@
 import { Cable, Check, CircleHelp, Flame, Network, Shrink } from "lucide-react";
+import { Button } from "@ui-sdk/react/button";
+import { Toggle, ToggleIcon } from "@ui-sdk/react/toggle";
+import { ChoiceSelect } from "./choice-select";
 import { useMemo, useState } from "react";
 import { getFlightStack } from "../config/flight-stacks";
 import {
@@ -62,32 +65,35 @@ export function WiringPanel() {
       <p className="free-panel-intro">Выберите провод, самостоятельно найдите площадку по маркировке и припаяйте его.</p>
 
       <div className="wiring-selectors">
-        <label>
+        <div>
           <span>1. Узел дрона</span>
-          <select
-            aria-label="Узел для подключения проводов"
+          <ChoiceSelect
+            label="Узел для подключения проводов"
             value={partId}
-            onChange={(event) => setWiringPartId(event.target.value as SolderablePartId)}
-          >
-            {PART_ORDER.map((id) => {
+            onValueChange={(next) => { if (next) setWiringPartId(next as SolderablePartId); }}
+            options={PART_ORDER.map((id) => {
               const available = id === "xt60"
                 ? assembly.parts["stack.esc"].installed
                 : wires.some((wire) => wire.partId === id && isDroneWireOwnerInstalled(assembly, wire.id));
-              return <option key={id} value={id} disabled={!available}>{WIRING_PART_LABELS[id]}{available ? "" : " — не установлен"}</option>;
+              return { value: id, label: `${WIRING_PART_LABELS[id]}${available ? "" : " — не установлен"}`, disabled: !available };
             })}
-          </select>
-        </label>
-        <label>
+          />
+        </div>
+        <div>
           <span>2. Провод и сигнал</span>
-          <select aria-label="Провод для подключения" value={selectedWireId ?? ""} onChange={(event) => selectWire(event.target.value || null)}>
-            <option value="">Выберите провод</option>
-            {partWires.map((wire) => (
-              <option key={wire.id} value={wire.id} data-wire-id={wire.id} data-soldered={Boolean(assembly.solderedWires[wire.id])}>
-                {wire.signal}{assembly.solderedWires[wire.id] ? " · припаян" : ""}
-              </option>
-            ))}
-          </select>
-        </label>
+          <ChoiceSelect
+            label="Провод для подключения"
+            value={selectedWireId ?? ""}
+            onValueChange={(next) => selectWire(next || null)}
+            options={[
+              { value: "", label: "Выберите провод" },
+              ...partWires.map((wire) => ({
+                value: wire.id,
+                label: `${wire.signal}${assembly.solderedWires[wire.id] ? " · припаян" : ""}`,
+              })),
+            ]}
+          />
+        </div>
       </div>
 
       {partId === "xt60" && assembly.parts["stack.esc"].installed && (
@@ -99,67 +105,64 @@ export function WiringPanel() {
           data-insulated={assembly.xt60.insulated}
         >
           <span className="wire-step-label">Силовой жгут: разъём XT60</span>
-          <button
-            type="button"
+          <Button
             className={assembly.xt60.heatshrinkFitted ? "secondary-action wire-routing-action complete" : "secondary-action wire-routing-action"}
             onClick={fitXt60Heatshrink}
             disabled={assembly.xt60.heatshrinkFitted}
           >
             <Shrink size={17} /> {assembly.xt60.heatshrinkFitted ? "Термоусадка надета на провода" : "Надеть термоусадку на провода"}
-          </button>
+          </Button>
           {POLARITIES.map((lead) => {
             const soldered = assembly.xt60.connector[lead];
             const name = lead === "positive" ? "красный провод" : "чёрный провод";
             return (
               <div className="power-lead-row" key={lead} data-lead={lead} data-soldered={soldered}>
-                <select
-                  aria-label={`Контакт XT60: ${name}`}
+                <ChoiceSelect
+                  label={`Контакт XT60: ${name}`}
                   value={soldered ? lead : xt60Contacts[lead]}
-                  onChange={(event) => setXt60Contacts({ ...xt60Contacts, [lead]: event.target.value as Polarity | "" })}
+                  onValueChange={(next) => setXt60Contacts({ ...xt60Contacts, [lead]: next as Polarity | "" })}
                   disabled={soldered}
-                >
-                  <option value="">Контакт разъёма</option>
-                  <option value="positive">Контакт «+»</option>
-                  <option value="negative">Контакт «−»</option>
-                </select>
-                <button
-                  type="button"
+                  options={[
+                    { value: "", label: "Контакт разъёма" },
+                    { value: "positive", label: "Контакт «+»" },
+                    { value: "negative", label: "Контакт «−»" },
+                  ]}
+                />
+                <Button
                   className="secondary-action"
                   onClick={() => { if (xt60Contacts[lead]) solderXt60Lead(lead, xt60Contacts[lead]); }}
                   disabled={soldered || !xt60Contacts[lead]}
                   aria-label={`Припаять ${name} к XT60`}
                 >
                   <Flame size={15} /> {soldered ? "Припаян" : "Припаять"}
-                </button>
+                </Button>
               </div>
             );
           })}
-          <button
-            type="button"
+          <Button
             className={assembly.xt60.insulated ? "secondary-action wire-routing-action complete" : "secondary-action wire-routing-action"}
             onClick={insulateXt60}
             disabled={assembly.xt60.insulated || !POLARITIES.every((lead) => assembly.xt60.connector[lead])}
           >
             <Shrink size={17} /> {assembly.xt60.insulated ? "Контакты закрыты термоусадкой" : "Закрыть контакты термоусадкой"}
-          </button>
+          </Button>
           {POLARITIES.some((lead) => assembly.xt60.connector[lead]) && (
-            <button type="button" className="secondary-action power-lead-desolder" onClick={desolderXt60} disabled={assembly.poweredOn}>
+            <Button className="secondary-action power-lead-desolder" onClick={desolderXt60} disabled={assembly.poweredOn}>
               Отпаять провода от XT60
-            </button>
+            </Button>
           )}
         </div>
       )}
       {partId === "capacitor" && assembly.parts.capacitor.installed && (
         <div className="power-lead-steps" role="group" aria-label="Изоляция конденсатора" data-insulated={assembly.capacitorInsulated}>
           <span className="wire-step-label">Выводы конденсатора</span>
-          <button
-            type="button"
+          <Button
             className={assembly.capacitorInsulated ? "secondary-action wire-routing-action complete" : "secondary-action wire-routing-action"}
             onClick={insulateCapacitor}
             disabled={assembly.capacitorInsulated || getCapacitorInsulationBlockReason(assembly) !== null}
           >
             <Shrink size={17} /> {assembly.capacitorInsulated ? "Выводы конденсатора изолированы" : "Изолировать выводы конденсатора"}
-          </button>
+          </Button>
           {!assembly.capacitorInsulated && <p className="wire-step-hint">Доступно, когда оба вывода припаяны. После изоляции закрепите его вместе с силовым вводом в блоке «Укладка жгутов».</p>}
         </div>
       )}
@@ -172,25 +175,26 @@ export function WiringPanel() {
             {selectedSoldered && <Check size={18} aria-label="Припаяно" />}
           </div>
           <p className="wire-purpose"><CircleHelp size={15} /> <span>{selectedWire.purpose}</span></p>
-          <label className="wire-target-select">
+          <div className="wire-target-select">
             <span>3. Площадка назначения</span>
-            <select
-              aria-label="Площадка для подключения"
+            <ChoiceSelect
+              label="Площадка для подключения"
               value={pendingTarget ? droneTargetKey(pendingTarget) : ""}
-              onChange={(event) => {
-                const target = targets.find((item) => droneTargetKey(item) === event.target.value);
+              onValueChange={(next) => {
+                const target = targets.find((item) => droneTargetKey(item) === next);
                 if (target) selectWiringTarget(target);
               }}
               disabled={selectedSoldered}
-            >
-              <option value="">Выберите по маркировке</option>
-              {targets.map((target) => <option key={droneTargetKey(target)} value={droneTargetKey(target)}>{getDroneTargetLabel(target)}</option>)}
-            </select>
-          </label>
+              options={[
+                { value: "", label: "Выберите по маркировке" },
+                ...targets.map((target) => ({ value: droneTargetKey(target), label: getDroneTargetLabel(target) })),
+              ]}
+            />
+          </div>
           <p className="wire-scene-hint"><Cable size={14} /> Наведите на площадку в сцене, чтобы прочитать маркировку, и кликните её.</p>
-          <button type="button" className="primary-action solder-wire-action" onClick={solderSelectedWire} disabled={selectedSoldered}>
+          <Button className="primary-action solder-wire-action" onClick={solderSelectedWire} disabled={selectedSoldered} data-variant="solid">
             <Flame size={18} /> {selectedSoldered ? "Провод припаян" : `Припаять ${selectedWire.signal}`}
-          </button>
+          </Button>
         </div>
       ) : (
         <p className="wiring-empty">Выберите конкретный провод, чтобы увидеть его назначение и доступные площадки.</p>
@@ -211,15 +215,17 @@ export function WiringPanel() {
           </ul>
         </div>
       )}
-      <button
-        type="button"
+      <Toggle
         className={schemeVisible ? "secondary-action scheme-toggle complete" : "secondary-action scheme-toggle"}
-        onClick={toggleScheme}
-        aria-pressed={schemeVisible}
+        pressed={schemeVisible}
+        onPressedChange={() => toggleScheme()}
         disabled={solderedCount === 0}
+        aria-label="Схема соединений"
+        title={schemeVisible ? "Скрыть подписи пайки" : "Подписать все пайки на плате"}
       >
-        <Network size={16} /> {schemeVisible ? "Скрыть схему на плате" : `Схема: подписать все пайки (${solderedCount})`}
-      </button>
+        <ToggleIcon><Network size={16} /></ToggleIcon>
+        {`Схема соединений (${solderedCount})`}
+      </Toggle>
     </section>
   );
 }

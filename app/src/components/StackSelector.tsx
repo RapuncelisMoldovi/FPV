@@ -1,4 +1,5 @@
 import { Layers3 } from "lucide-react";
+import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { FLIGHT_STACKS, getFlightStack, type StackId } from "../config/flight-stacks";
 import { useStackStore } from "../store/stack-store";
 
@@ -16,22 +17,26 @@ export function StackSelector() {
         </div>
         <span className="stack-format"><Layers3 size={15} /> FC + ESC · 30.5 × 30.5</span>
       </div>
-      <div className="stack-options" role="group" aria-label="Модель стека">
+      <RadioGroup
+        className="stack-options"
+        aria-label="Модель стека"
+        value={selectedStackId}
+        onValueChange={(next) => { if (next) selectStack(next as StackId); }}
+      >
         {FLIGHT_STACKS.map((stack) => (
-          <button
-            type="button"
-            key={stack.id}
-            className={selectedStackId === stack.id ? "stack-option active" : "stack-option"}
-            onClick={() => selectStack(stack.id as StackId)}
-            aria-pressed={selectedStackId === stack.id}
-          >
-            <span className="stack-brand">{stack.brand}</span>
-            <strong>{stack.model}</strong>
-            <span className="stack-esc">{stack.escName}</span>
-            <span className="stack-rating">{stack.current} · {stack.voltage}</span>
-          </button>
+          <label className="stack-option" key={stack.id}>
+            <Radio value={stack.id}>
+              <RadioIndicator />
+            </Radio>
+            <span className="stack-option-copy">
+              <span className="stack-brand">{stack.brand}</span>
+              <strong>{stack.model}</strong>
+              <span className="stack-esc">{stack.escName}</span>
+              <span className="stack-rating">{stack.current} · {stack.voltage}</span>
+            </span>
+          </label>
         ))}
-      </div>
+      </RadioGroup>
       <div className="selected-stack-specs" aria-live="polite">
         <span><small>FC</small>{selected.fcName} · {selected.mcu}</span>
         <span><small>Гироскоп</small>{selected.gyro}</span>

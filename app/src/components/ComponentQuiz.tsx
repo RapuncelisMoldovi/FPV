@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { ArrowRight, ListChecks, RotateCcw, TriangleAlert } from "lucide-react";
+import { Button } from "@ui-sdk/react/button";
+import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { MISTAKE_LABELS, MISTAKE_TYPES } from "../../../features/free-assembly/mistakes.js";
 import { filterQuizByTopics, getComponentQuiz } from "../config/component-quiz";
 import { useFreeAssemblyStore } from "../store/free-assembly-store";
@@ -56,20 +58,20 @@ export function ComponentQuiz() {
       {quizTopics && (
         <div className="quiz-topics" data-quiz-topics={quizTopics.join(",")}>
           <span>Темы: {quizTopics.map((topic) => MISTAKE_LABELS[topic]).join(", ")}</span>
-          <button type="button" className="secondary-action" onClick={() => openQuiz(null)}>Все вопросы</button>
+          <Button className="secondary-action" onClick={() => openQuiz(null)}>Все вопросы</Button>
         </div>
       )}
 
       {!started ? (
         <div className="quiz-intro">
           <p>Вопросов: {questions.length}. Компоненты выбранного стека и типичные ошибки сборки.</p>
-          <button type="button" className="contact-button" onClick={() => setStarted(true)}>
+          <Button className="contact-button" onClick={() => setStarted(true)} data-variant="solid">
             <ListChecks size={18} /> Начать самопроверку
-          </button>
+          </Button>
           {mistakeTopics.length > 0 && (
-            <button type="button" className="secondary-action quiz-mistake-topics" onClick={() => openQuiz(mistakeTopics)}>
+            <Button className="secondary-action quiz-mistake-topics" onClick={() => openQuiz(mistakeTopics)}>
               <TriangleAlert size={15} /> Только темы ошибок сборки ({mistakeTopics.length})
-            </button>
+            </Button>
           )}
         </div>
       ) : completed ? (
@@ -77,9 +79,9 @@ export function ComponentQuiz() {
           <span className="mono-label">РЕЗУЛЬТАТ</span>
           <strong>{score} / {questions.length}</strong>
           <p>{score === questions.length ? "Все ответы верны. Можно переходить к практике или повторить устройство другого стека." : "Разберите объяснения к вопросам и попробуйте ещё раз."}</p>
-          <button type="button" className="contact-button" onClick={restart}>
+          <Button className="contact-button" onClick={restart} data-variant="solid">
             <RotateCcw size={18} /> Пройти ещё раз
-          </button>
+          </Button>
         </div>
       ) : (
         <div className="quiz-question">
@@ -88,24 +90,26 @@ export function ComponentQuiz() {
             <span>{score} верно</span>
           </div>
           <h3>{question.prompt}</h3>
-          <div className="quiz-options" role="group" aria-label="Варианты ответа">
+          <RadioGroup
+            className="quiz-options"
+            aria-label="Варианты ответа"
+            value={selectedAnswer}
+            disabled={answered}
+            onValueChange={(option) => { if (option) answer(option); }}
+          >
             {question.options.map((option) => {
               const correct = answered && option === question.answer;
               const wrong = answered && option === selectedAnswer && option !== question.answer;
               return (
-                <button
-                  type="button"
-                  key={option}
-                  className={correct ? "correct" : wrong ? "wrong" : ""}
-                  onClick={() => answer(option)}
-                  disabled={answered}
-                  aria-pressed={selectedAnswer === option}
-                >
+                <label className={correct ? "quiz-option correct" : wrong ? "quiz-option wrong" : "quiz-option"} key={option}>
+                  <Radio value={option} disabled={answered}>
+                    <RadioIndicator />
+                  </Radio>
                   {option}
-                </button>
+                </label>
               );
             })}
-          </div>
+          </RadioGroup>
 
           {answered && (
             <div className={selectedAnswer === question.answer ? "quiz-feedback correct" : "quiz-feedback wrong"} role="status">
@@ -115,9 +119,9 @@ export function ComponentQuiz() {
           )}
 
           {answered && (
-            <button type="button" className="contact-button quiz-next" onClick={next}>
+            <Button className="contact-button quiz-next" onClick={next} data-variant="solid">
               {lastQuestion ? "Показать результат" : "Следующий вопрос"} <ArrowRight size={18} />
-            </button>
+            </Button>
           )}
         </div>
       )}

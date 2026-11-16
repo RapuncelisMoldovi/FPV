@@ -1,4 +1,6 @@
 import { Check, Link2, Scissors, TriangleAlert } from "lucide-react";
+import { Button } from "@ui-sdk/react/button";
+import { ChoiceSelect } from "./choice-select";
 import {
   HARNESS_IDS,
   HARNESS_LABELS,
@@ -35,30 +37,35 @@ export function HarnessPanel() {
       <p className="free-panel-intro">Уложите каждый жгут по маршруту и закрепите стяжкой. Маршруты пронумерованы: выберите номер здесь, кликните его в 3D-сцене или перетащите на него точку жгута.</p>
 
       <div className="wiring-selectors">
-        <label>
+        <div>
           <span>1. Жгут</span>
-          <select aria-label="Жгут для укладки" value={activeHarnessId ?? ""} onChange={(event) => selectHarness((event.target.value || null) as HarnessId | null)}>
-            <option value="">Выберите жгут</option>
-            {HARNESS_IDS.map((id) => (
-              <option key={id} value={id} data-tied={assembly.harnesses[id].tied}>
-                {HARNESS_LABELS[id]}{assembly.harnesses[id].tied ? " · закреплён" : ""}
-              </option>
-            ))}
-          </select>
-        </label>
+          <ChoiceSelect
+            label="Жгут для укладки"
+            value={activeHarnessId ?? ""}
+            onValueChange={(next) => selectHarness((next || null) as HarnessId | null)}
+            options={[
+              { value: "", label: "Выберите жгут" },
+              ...HARNESS_IDS.map((id) => ({
+                value: id,
+                label: `${HARNESS_LABELS[id]}${assembly.harnesses[id].tied ? " · закреплён" : ""}`,
+              })),
+            ]}
+          />
+        </div>
         {activeHarnessId && harness && (
-          <label>
+          <div>
             <span>2. Маршрут</span>
-            <select
-              aria-label="Маршрут жгута"
+            <ChoiceSelect
+              label="Маршрут жгута"
               value={harness.routeId ?? ""}
-              onChange={(event) => setHarnessRoute(activeHarnessId, event.target.value || null)}
+              onValueChange={(next) => setHarnessRoute(activeHarnessId, next || null)}
               disabled={harness.tied || blockReason !== null}
-            >
-              <option value="">Не уложен</option>
-              {HARNESS_ROUTES[activeHarnessId].map((option, index) => <option key={option.id} value={option.id}>{index + 1}. {option.label}</option>)}
-            </select>
-          </label>
+              options={[
+                { value: "", label: "Не уложен" },
+                ...HARNESS_ROUTES[activeHarnessId].map((option, index) => ({ value: option.id, label: `${index + 1}. ${option.label}` })),
+              ]}
+            />
+          </div>
         )}
       </div>
 
@@ -69,15 +76,14 @@ export function HarnessPanel() {
           )}
           {routeDefect && <p className="harness-defect"><TriangleAlert size={14} aria-hidden="true" /> <span>{routeDefect}</span></p>}
           {route && !route.defect && !harness.tied && mode === "training" && <p className="harness-ok"><Check size={14} aria-hidden="true" /> <span>Жгут лежит без натяжения, не мешает узлам и не выходит в зону пропеллеров.</span></p>}
-          <button
-            type="button"
+          <Button
             className={harness.tied ? "secondary-action wire-routing-action complete" : "secondary-action wire-routing-action"}
             onClick={() => toggleHarnessTie(activeHarnessId)}
             disabled={!harness.tied && (!route || blockReason !== null)}
-            aria-pressed={harness.tied}
           >
-            {harness.tied ? <><Scissors size={17} /> Срезать стяжку</> : <><Link2 size={17} /> Закрепить стяжкой</>}
-          </button>
+            {harness.tied ? <Scissors size={17} aria-hidden="true" /> : <Link2 size={17} aria-hidden="true" />}
+            {harness.tied ? "Срезать стяжку" : "Закрепить стяжкой"}
+          </Button>
         </div>
       )}
 

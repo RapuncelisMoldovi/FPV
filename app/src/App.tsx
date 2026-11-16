@@ -1,5 +1,10 @@
 import { lazy, Suspense } from "react";
 import { CircuitBoard, ListChecks, Wrench } from "lucide-react";
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "@ui-sdk/react/segmented-control";
 import { FreeAssembly } from "./components/FreeAssembly";
 import { WorkspaceLoading } from "./components/WorkspaceLoading";
 import { useWorkspaceStore } from "./store/workspace-store";
@@ -23,14 +28,20 @@ export default function App() {
         </div>
       </header>
 
-      <nav className="workspace-switch" aria-label="Раздел приложения">
-        <button type="button" className={workspace === "free" ? "active" : ""} onClick={() => showWorkspace("free")} aria-pressed={workspace === "free"}>
-          <Wrench size={18} /> Свободная сборка
-        </button>
-        <button type="button" className={workspace === "quiz" ? "active" : ""} onClick={() => showWorkspace("quiz")} aria-pressed={workspace === "quiz"}>
-          <ListChecks size={18} /> Самопроверка
-        </button>
-      </nav>
+      <SegmentedControl
+        className="workspace-switch"
+        aria-label="Раздел приложения"
+        value={workspace}
+        onValueChange={(next) => { if (next) showWorkspace(next); }}
+      >
+        <SegmentedControlIndicator />
+        <SegmentedControlItem value="free">
+          <Wrench size={18} aria-hidden="true" /> Свободная сборка
+        </SegmentedControlItem>
+        <SegmentedControlItem value="quiz">
+          <ListChecks size={18} aria-hidden="true" /> Самопроверка
+        </SegmentedControlItem>
+      </SegmentedControl>
 
       {workspace === "free" ? <FreeAssembly /> : <Suspense fallback={<WorkspaceLoading />}><QuizWorkspace /></Suspense>}
 

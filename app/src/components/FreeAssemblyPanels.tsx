@@ -22,6 +22,11 @@ import {
   Wrench,
 } from "lucide-react";
 import { useState, type ComponentType } from "react";
+import { Accordion, AccordionHeader, AccordionItem, AccordionPanel, AccordionTrigger } from "@ui-sdk/react/accordion";
+import { Button } from "@ui-sdk/react/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
+import { Listbox, ListboxItem, ListboxItemIndicator } from "@ui-sdk/react/listbox";
+import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import {
   DRONE_PART_IDS,
   FLIGHT_CHECK_IDS,
@@ -59,7 +64,7 @@ import { describeBlockReason } from "../../../features/free-assembly/mistakes.js
 import { getEquipmentOption, getPowerSpecs } from "../config/drone-equipment";
 import { getFlightStack } from "../config/flight-stacks";
 import { getOperationContext, useFreeAssemblyStore, type PanelSection } from "../store/free-assembly-store";
-import { focusPartCard } from "./part-card-focus";
+import { requestPartCardFocus } from "./part-card-focus";
 import { useStackStore } from "../store/stack-store";
 
 const PART_CONTENT: Record<DronePartId, { label: string; description: string; icon: ComponentType<{ size?: number }> }> = {
@@ -125,9 +130,9 @@ export function NextStepHint() {
       <Lightbulb size={14} aria-hidden="true" />
       <span aria-live="polite"><strong>Следующий рекомендуемый шаг:</strong> {text}.</span>
       {target && (
-        <button type="button" className="next-step-show" onClick={showRecommendedStep} title="Открыть место, где выполняется этот шаг">
+        <Button className="next-step-show" onClick={showRecommendedStep} title="Открыть место, где выполняется этот шаг">
           Показать
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -157,8 +162,7 @@ export function BuildStageTracker() {
     <ol className="stage-tracker" aria-label="Этапы сборки">
       {stages.map((stage, index) => (
         <li key={stage.id} className={`${stage.complete ? "complete" : ""}${stage.id === current ? " current" : ""}`}>
-          <button
-            type="button"
+          <Button
             onClick={() => setActiveSection(STAGE_SECTIONS[stage.id])}
             aria-current={stage.id === current ? "step" : undefined}
             aria-label={isExam
@@ -170,7 +174,7 @@ export function BuildStageTracker() {
             <span className="stage-index" aria-hidden="true">{stage.complete ? <Check size={12} /> : index + 1}</span>
             <span className="stage-label">{stage.label}</span>
             {!isExam && <small>{stage.done}/{stage.total}</small>}
-          </button>
+          </Button>
         </li>
       ))}
     </ol>
@@ -193,120 +197,124 @@ export function FreePartsPanel() {
   const installedCount = DRONE_PART_IDS.filter((id) => assembly.parts[id].installed).length;
   const [expanded, setExpanded] = useState(true);
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
+  const openGroups = PART_GROUPS.map((group) => group.label).filter((label) => !collapsedGroups.includes(label));
 
   return (
     <section className={expanded ? "panel free-parts-panel expanded" : "panel free-parts-panel"} aria-labelledby="free-parts-title">
-      <div className="panel-heading free-parts-heading">
-        <h2 id="free-parts-title">
-          <button
-            type="button"
-            className="free-parts-toggle"
-            aria-expanded={expanded}
-            aria-controls="free-parts-content"
-            onClick={() => setExpanded((value) => !value)}
-          >
-            <span>Узлы дрона</span>
-            <span className="mono-label">{installedCount} / {DRONE_PART_IDS.length}</span>
-            <ChevronDown size={17} aria-hidden="true" />
-          </button>
-        </h2>
-      </div>
-      {expanded && (
-        <div id="free-parts-content" className="free-parts-content">
+      <Collapsible open={expanded} onOpenChange={setExpanded}>
+        <div className="panel-heading free-parts-heading">
+          <h2 id="free-parts-title">
+            <CollapsibleTrigger className="free-parts-toggle">
+              <span>Узлы дрона</span>
+              <span className="mono-label">{installedCount} / {DRONE_PART_IDS.length}</span>
+              <ChevronDown size={17} aria-hidden="true" />
+            </CollapsibleTrigger>
+          </h2>
+        </div>
+        <CollapsiblePanel id="free-parts-content" className="free-parts-content">
           <p className="free-panel-intro">Перетащите деталь на дрон или нажмите на неё и выберите «Установить на дрон» в карточке. Там же её операции, замок от случайного снятия и демонтаж.</p>
-          <div className="assembly-part-list" role="list" aria-label="Состояние узлов свободной сборки">
+          <Accordion
+            multiple
+            className="assembly-part-list"
+            aria-label="Состояние узлов свободной сборки"
+            value={openGroups}
+            onValueChange={(next) => {
+              const open = next ?? [];
+              setCollapsedGroups(PART_GROUPS.map((group) => group.label).filter((label) => !open.includes(label)));
+            }}
+          >
             {PART_GROUPS.map((group) => {
               const groupInstalled = group.ids.filter((id) => assembly.parts[id].installed).length;
-              const groupOpen = !collapsedGroups.includes(group.label);
+              const selected = activePartId && group.ids.includes(activePartId) ? activePartId : null;
               return (
-              <section
-                className={groupInstalled === group.ids.length ? "assembly-part-group complete" : "assembly-part-group"}
-                key={group.label}
-                aria-label={group.label}
-                data-installed-count={groupInstalled}
-              >
-                <h3>
-                  <button
-                    type="button"
-                    className="assembly-group-toggle"
-                    aria-expanded={groupOpen}
-                    onClick={() => setCollapsedGroups((labels) => groupOpen ? [...labels, group.label] : labels.filter((label) => label !== group.label))}
-                  >
-                    <span>{group.label}</span>
-                    <span className="assembly-group-count">{groupInstalled} / {group.ids.length}</span>
-                    <ChevronDown size={14} aria-hidden="true" />
-                  </button>
-                </h3>
-                {groupOpen && group.ids.map((id) => {
-                  const content = PART_CONTENT[id];
-                  const Icon = content.icon;
-                  const { installed, locked, orientation, fastenersInstalled, screwLength, mountId } = assembly.parts[id];
-                  const model = id === "stack.hardware"
-                    ? "M3 · 4 шт."
-                    : id === "stack.esc" || id === "stack.fc"
-                    ? stack.model
-                    : id.startsWith("frame.")
-                      ? getEquipmentOption("frame", equipment.frame).shortName
-                      : id.startsWith("motor.")
-                        ? getEquipmentOption("motors", equipment.motors).shortName
-                        : id === "camera" || id === "vtx" || id === "receiver" || id === "capacitor"
-                          ? getEquipmentOption(id, equipment[id]).shortName
-                          : id === "battery"
-                            ? getEquipmentOption("battery", equipment.battery).shortName
-                            : isPropellerPartId(id)
-                              ? `5″ · ${SPIN_LABELS[PROPELLER_SPIN[id]]}`
-                              : "";
-                  const status = getPartStatus(assembly, id, operationContext);
-                  const detailedModel = id === "vtx"
-                    ? `${model} + ${getEquipmentOption("antenna", equipment.antenna).shortName}`
-                    : model;
-                  return (
-                    <div
-                      key={id}
-                      className={`assembly-part${installed ? " installed" : ""}${hoveredPartId === id ? " hovered" : ""}${activePartId === id ? " active" : ""}`}
-                      onMouseEnter={() => hoverPart(id)}
-                      onMouseLeave={() => hoverPart(null)}
-                      onFocus={() => hoverPart(id)}
-                      onBlur={() => hoverPart(null)}
-                      data-part-id={id}
-                      data-installed={installed}
-                      data-locked={installed && locked}
-                      data-status={status}
-                      data-orientation={orientation}
-                      data-fasteners={fastenersInstalled}
-                      data-screw-length={screwLength ?? undefined}
-                      data-mount={mountId ?? undefined}
-                      role="listitem"
-                      title={`${content.label}: ${detailedModel}. ${content.description}`}
+                <AccordionItem
+                  key={group.label}
+                  value={group.label}
+                  className={groupInstalled === group.ids.length ? "assembly-part-group complete" : "assembly-part-group"}
+                  aria-label={group.label}
+                  data-installed-count={groupInstalled}
+                >
+                  <AccordionHeader>
+                    <AccordionTrigger className="assembly-group-toggle">
+                      <span>{group.label}</span>
+                      <span className="assembly-group-count">{groupInstalled} / {group.ids.length}</span>
+                      <ChevronDown size={14} aria-hidden="true" />
+                    </AccordionTrigger>
+                  </AccordionHeader>
+                  <AccordionPanel>
+                    <Listbox
+                      activation="manual"
+                      deselectable
+                      aria-label={group.label}
+                      value={selected}
+                      onValueChange={(next, details) => {
+                        if (next && details.source === "keyboard") requestPartCardFocus();
+                        selectPart(next);
+                      }}
                     >
-                      <Icon size={18} />
-                      <button
-                        type="button"
-                        className="assembly-part-copy assembly-part-select"
-                        onClick={(event) => {
-                          const next = activePartId === id ? null : id;
-                          selectPart(next);
-                          if (next && event.detail === 0) focusPartCard();
-                        }}
-                        aria-label={`Операции с деталью: ${content.label}`}
-                        aria-pressed={activePartId === id}
-                      >
-                        <strong>{content.label}</strong>
-                        <small>{detailedModel}</small>
-                      </button>
-                      <span className={`assembly-part-status ${status}`}>
-                        {status === "done" ? <Check size={13} aria-hidden="true" /> : status === "action" ? <Wrench size={13} aria-hidden="true" /> : <Grip size={13} aria-hidden="true" />}
-                        <span>{PART_STATUS_LABELS[status]}</span>
-                      </span>
-                    </div>
-                  );
-                })}
-              </section>
+                      {group.ids.map((id) => {
+                        const content = PART_CONTENT[id];
+                        const Icon = content.icon;
+                        const { installed, locked, orientation, fastenersInstalled, screwLength, mountId } = assembly.parts[id];
+                        const model = id === "stack.hardware"
+                          ? "M3 · 4 шт."
+                          : id === "stack.esc" || id === "stack.fc"
+                            ? stack.model
+                            : id.startsWith("frame.")
+                              ? getEquipmentOption("frame", equipment.frame).shortName
+                              : id.startsWith("motor.")
+                                ? getEquipmentOption("motors", equipment.motors).shortName
+                                : id === "camera" || id === "vtx" || id === "receiver" || id === "capacitor"
+                                  ? getEquipmentOption(id, equipment[id]).shortName
+                                  : id === "battery"
+                                    ? getEquipmentOption("battery", equipment.battery).shortName
+                                    : isPropellerPartId(id)
+                                      ? `5″ · ${SPIN_LABELS[PROPELLER_SPIN[id]]}`
+                                      : "";
+                        const status = getPartStatus(assembly, id, operationContext);
+                        const detailedModel = id === "vtx"
+                          ? `${model} + ${getEquipmentOption("antenna", equipment.antenna).shortName}`
+                          : model;
+                        return (
+                          <ListboxItem
+                            key={id}
+                            value={id}
+                            className={`assembly-part assembly-part-select${installed ? " installed" : ""}${hoveredPartId === id ? " hovered" : ""}${activePartId === id ? " active" : ""}`}
+                            onMouseEnter={() => hoverPart(id)}
+                            onMouseLeave={() => hoverPart(null)}
+                            onFocus={() => hoverPart(id)}
+                            onBlur={() => hoverPart(null)}
+                            data-part-id={id}
+                            data-installed={installed}
+                            data-locked={installed && locked}
+                            data-status={status}
+                            data-orientation={orientation}
+                            data-fasteners={fastenersInstalled}
+                            data-screw-length={screwLength ?? undefined}
+                            data-mount={mountId ?? undefined}
+                            title={`${content.label}: ${detailedModel}. ${content.description}`}
+                          >
+                            <Icon size={18} />
+                            <span className="assembly-part-copy">
+                              <strong>{content.label}</strong>
+                              <small>{detailedModel}</small>
+                            </span>
+                            <span className={`assembly-part-status ${status}`}>
+                              {status === "done" ? <Check size={13} aria-hidden="true" /> : status === "action" ? <Wrench size={13} aria-hidden="true" /> : <Grip size={13} aria-hidden="true" />}
+                              <span>{PART_STATUS_LABELS[status]}</span>
+                            </span>
+                            <ListboxItemIndicator><Check size={14} aria-hidden="true" /></ListboxItemIndicator>
+                          </ListboxItem>
+                        );
+                      })}
+                    </Listbox>
+                  </AccordionPanel>
+                </AccordionItem>
               );
             })}
-          </div>
-        </div>
-      )}
+          </Accordion>
+        </CollapsiblePanel>
+      </Collapsible>
     </section>
   );
 }
@@ -356,61 +364,56 @@ export function PreflightPanel() {
             const Icon = content.icon;
             const checked = assembly.flightChecks[id];
             return (
-              <button
-                key={id}
-                type="button"
-                className={checked ? "preflight-check complete" : "preflight-check"}
-                onClick={() => toggleFlightCheck(id)}
-                aria-pressed={checked}
-                data-flight-check={id}
-              >
-                <Icon size={18} />
+              <label key={id} className={checked ? "preflight-check complete" : "preflight-check"}>
+                <Icon size={18} aria-hidden="true" />
                 <span><strong>{content.label}</strong><small>{content.description}</small></span>
-                {checked && <Check size={17} />}
-              </button>
+                <Checkbox checked={checked} onCheckedChange={() => toggleFlightCheck(id)} data-flight-check={id}>
+                  <CheckboxIndicator><Check size={17} aria-hidden="true" /></CheckboxIndicator>
+                </Checkbox>
+              </label>
             );
           })}
         </div>
       ) : (
         <div className="preflight-checks">
-          <button
-            type="button"
-            className={assembly.polarityChecked ? "preflight-check complete" : "preflight-check"}
-            onClick={() => completeCheck("polarity")}
-            disabled={!assemblyComplete || assembly.poweredOn || propellersOn}
-            aria-pressed={assembly.polarityChecked}
-          >
-            <PlugZap size={18} />
+          <label className={assembly.polarityChecked ? "preflight-check complete" : "preflight-check"}>
+            <PlugZap size={18} aria-hidden="true" />
             <span><strong>Полярность и питание</strong><small>XT60, BAT+/BAT− и вход FC</small></span>
-            {assembly.polarityChecked && <Check size={17} />}
-          </button>
-          <button
-            type="button"
-            className={assembly.continuityChecked ? "preflight-check complete" : "preflight-check"}
-            onClick={() => completeCheck("continuity")}
-            disabled={!assemblyComplete || assembly.poweredOn || propellersOn}
-            aria-pressed={assembly.continuityChecked}
-          >
-            <Cable size={18} />
+            <Checkbox
+              checked={assembly.polarityChecked}
+              onCheckedChange={() => completeCheck("polarity")}
+              disabled={!assemblyComplete || assembly.poweredOn || propellersOn}
+              readOnly={assembly.polarityChecked}
+            >
+              <CheckboxIndicator><Check size={17} aria-hidden="true" /></CheckboxIndicator>
+            </Checkbox>
+          </label>
+          <label className={assembly.continuityChecked ? "preflight-check complete" : "preflight-check"}>
+            <Cable size={18} aria-hidden="true" />
             <span><strong>КЗ и первое включение</strong><small>Мультиметр проверен, дымник подготовлен</small></span>
-            {assembly.continuityChecked && <Check size={17} />}
-          </button>
+            <Checkbox
+              checked={assembly.continuityChecked}
+              onCheckedChange={() => completeCheck("continuity")}
+              disabled={!assemblyComplete || assembly.poweredOn || propellersOn}
+              readOnly={assembly.continuityChecked}
+            >
+              <CheckboxIndicator><Check size={17} aria-hidden="true" /></CheckboxIndicator>
+            </Checkbox>
+          </label>
           {assembly.poweredOn && (
-            <button
-              type="button"
+            <Button
               className={assembly.powerTested ? "preflight-check complete" : "preflight-check"}
-              onClick={confirmMotorDirection}
+              onClick={() => confirmMotorDirection()}
               disabled={assembly.powerTested}
-              aria-pressed={assembly.powerTested}
               data-motor-direction-check
             >
-              <RotateCw size={18} />
+              <RotateCw size={18} aria-hidden="true" />
               <span>
                 <strong>Направление вращения моторов сверено</strong>
                 <small>Без пропеллеров по очереди раскрутите моторы и сравните со схемой. Неверное направление меняют в настройках ESC сейчас: с винтами дрон перевернётся на взлёте.</small>
               </span>
-              {assembly.powerTested && <Check size={17} />}
-            </button>
+              {assembly.powerTested && <Check size={17} aria-hidden="true" />}
+            </Button>
           )}
         </div>
       )}
@@ -446,15 +449,15 @@ export function PreflightPanel() {
                           ? "Сборка, укладка и проверки завершены. Можно выполнять пробное включение."
                           : "Все узлы и провода подключены. Выполните обе электрические проверки."}
       </p>
-      <button
-        type="button"
+      <Button
         className={assembly.poweredOn ? "primary-action power-off" : "primary-action"}
+        data-variant={assembly.poweredOn ? "destructive" : "solid"}
         onClick={togglePower}
         disabled={propellersOn || (!ready && !assembly.poweredOn)}
       >
         <Power size={18} />
         {assembly.poweredOn ? "Отключить аккумулятор" : propellersOn ? "Включение на столе запрещено" : "Подключить аккумулятор"}
-      </button>
+      </Button>
     </section>
   );
 }

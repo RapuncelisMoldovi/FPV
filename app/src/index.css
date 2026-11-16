@@ -1,40 +1,26 @@
+@layer ui-sdk, base, components, utilities;
+@import "@ui-sdk/core/web.css" layer(components);
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
   :root {
-    /* primitive → semantic → component tokens */
-    --neutral-950: oklch(0.17 0.012 170);
-    --neutral-900: oklch(0.205 0.014 170);
-    --neutral-850: oklch(0.245 0.015 170);
-    --neutral-800: oklch(0.285 0.016 170);
-    --neutral-300: oklch(0.79 0.018 165);
-    --neutral-400: oklch(0.69 0.018 165);
-    --neutral-500: oklch(0.58 0.016 165);
-    --lime-400: oklch(0.88 0.19 125);
-    --lime-300: oklch(0.92 0.17 125);
-
-    --app-bg: var(--neutral-950);
-    --header-bg: var(--neutral-900);
-    --surface: var(--neutral-900);
-    --surface-raised: var(--neutral-850);
-    --surface-deep: oklch(0.185 0.012 170);
-    --surface-active: var(--neutral-800);
-    --text-primary: oklch(0.94 0.012 160);
-    --text-secondary: var(--neutral-300);
-    --text-tertiary: var(--neutral-400);
-    --line: oklch(0.34 0.018 170);
-    --line-strong: oklch(0.44 0.025 170);
-    --accent: var(--lime-400);
-    --accent-hover: var(--lime-300);
-
-    --background: 160 12% 9%;
-    --foreground: 150 10% 92%;
-    --border: 160 10% 24%;
-    --input: 160 10% 24%;
-    --ring: 125 65% 72%;
-    --radius: 0.5rem;
+    --app-bg: var(--ui-background);
+    --header-bg: var(--ui-background);
+    --surface: var(--ui-background);
+    --surface-raised: var(--ui-muted);
+    --surface-deep: var(--ui-background);
+    --surface-active: var(--ui-muted);
+    --text-primary: var(--ui-foreground);
+    --text-secondary: var(--ui-muted-foreground);
+    --text-tertiary: var(--ui-muted-foreground);
+    --line: var(--ui-border);
+    --line-strong: var(--ui-input);
+    --accent: var(--ui-primary);
+    --accent-hover: var(--ui-foreground);
+    --radius: var(--ui-radius);
   }
 
   * { box-sizing: border-box; }
@@ -45,9 +31,9 @@
     min-height: 100dvh;
     background: var(--app-bg);
     color: var(--text-primary);
-    font-family: "Manrope", sans-serif;
-    font-size: 16px;
-    line-height: 1.6;
+    font-family: var(--ui-font-sans);
+    font-size: var(--ui-font-size);
+    line-height: var(--ui-line-height);
   }
   button, input, select, textarea { font: inherit; }
   button { -webkit-tap-highlight-color: transparent; }
