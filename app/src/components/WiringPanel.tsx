@@ -7,6 +7,7 @@ import { getFlightStack } from "../config/flight-stacks";
 import {
   POLARITIES,
   getCapacitorInsulationBlockReason,
+  getXt60LeadContact,
   isDroneWireOwnerInstalled,
   isWireRouted,
   type Polarity,
@@ -114,12 +115,13 @@ export function WiringPanel() {
           </Button>
           {POLARITIES.map((lead) => {
             const soldered = assembly.xt60.connector[lead];
+            const contact = getXt60LeadContact(assembly, lead);
             const name = lead === "positive" ? "красный провод" : "чёрный провод";
             return (
-              <div className="power-lead-row" key={lead} data-lead={lead} data-soldered={soldered}>
+              <div className="power-lead-row" key={lead} data-lead={lead} data-soldered={soldered} data-contact={contact ?? ""}>
                 <ChoiceSelect
                   label={`Контакт XT60: ${name}`}
-                  value={soldered ? lead : xt60Contacts[lead]}
+                  value={contact ?? xt60Contacts[lead]}
                   onValueChange={(next) => setXt60Contacts({ ...xt60Contacts, [lead]: next as Polarity | "" })}
                   disabled={soldered}
                   options={[

@@ -13,6 +13,7 @@ import {
   MISTAKE_TYPES,
   pauseAssemblyTimer,
   type AssemblyMode,
+  type AssemblyAttempt,
   type AssemblyTimer,
   type MistakeEntry,
 } from "../../../features/free-assembly/mistakes.js";
@@ -40,11 +41,12 @@ export interface FreeAssemblySession {
   timer: AssemblyTimer;
   /** The finished-build summary was closed to look at the drone again. */
   summaryDismissed: boolean;
+  lastAttempt: AssemblyAttempt | null;
 }
 
 export const SESSION_STORAGE_KEY = "fpv-free-assembly";
 /** Bumped whenever the saved shape or its meaning changes; other versions are discarded. */
-export const SESSION_VERSION = 2;
+export const SESSION_VERSION = 5;
 
 const point3 = z.tuple([z.number(), z.number(), z.number()]);
 const partSchema = z.object({
@@ -61,18 +63,24 @@ const partSchema = z.object({
 const polaritySchema = z.object({ positive: z.boolean(), negative: z.boolean() });
 const assemblySchema = z.object({
   parts: z.record(z.enum(DRONE_PART_IDS), partSchema),
+  motorDirections: z.record(z.enum(MOTOR_PART_IDS), z.enum(["cw", "ccw"])),
+  motorDirectionChecks: z.record(z.enum(MOTOR_PART_IDS), z.boolean()),
+  testingMotorId: z.enum(MOTOR_PART_IDS).nullable(),
   solderedWires: z.record(z.string(), z.boolean())
     .refine((wires) => DRONE_WIRE_IDS.every((id) => typeof wires[id] === "boolean"), "Missing wires"),
   harnesses: z.record(z.enum(HARNESS_IDS), z.object({ routeId: z.string().nullable(), tied: z.boolean() })),
-  xt60: z.object({ heatshrinkFitted: z.boolean(), connector: polaritySchema, insulated: z.boolean() }),
+  xt60: z.object({ heatshrinkFitted: z.boolean(), connector: polaritySchema, reversed: z.boolean(), insulated: z.boolean() }),
   capacitorInsulated: z.boolean(),
   flightChecks: z.record(z.enum(FLIGHT_CHECK_IDS), z.boolean()),
   polarityChecked: z.boolean(),
   continuityChecked: z.boolean(),
+  limiterFitted: z.boolean(),
   powerTested: z.boolean(),
   poweredOn: z.boolean(),
 });
 const stackIds = FLIGHT_STACKS.map((stack) => stack.id) as [StackId, ...StackId[]];
+const mistakeSchema = z.object({ type: z.enum(MISTAKE_TYPES), subject: z.string(), atMs: z.number().nonnegative(), problem: z.string(), consequence: z.string(), fix: z.string() });
+const attemptSchema = z.object({ finishedAt: z.number().nonnegative(), elapsedMs: z.number().nonnegative(), mode: z.enum(ASSEMBLY_MODES), mistakes: z.array(mistakeSchema) });
 const sessionSchema = z.object({
   version: z.literal(SESSION_VERSION),
   assembly: assemblySchema,
@@ -82,9 +90,10 @@ const sessionSchema = z.object({
   activeSection: z.enum(PANEL_SECTIONS),
   configuring: z.boolean(),
   mode: z.enum(ASSEMBLY_MODES),
-  mistakes: z.array(z.object({ type: z.enum(MISTAKE_TYPES), subject: z.string(), atMs: z.number().nonnegative() })),
+  mistakes: z.array(mistakeSchema),
   timer: z.object({ elapsedMs: z.number().nonnegative(), started: z.boolean(), finished: z.boolean() }),
   summaryDismissed: z.boolean(),
+  lastAttempt: attemptSchema.nullable(),
 });
 
 /** Saves the timer as paused at `now`: time while the page is closed is not assembly time. */
@@ -111,7 +120,7 @@ export function parseSession(raw: string | null, now = Date.now()): FreeAssembly
   ])) as EquipmentSelection;
   return {
     // A page reload is a power cut: the drone never comes back switched on.
-    assembly: { ...session.assembly, poweredOn: false },
+    assembly: { ...session.assembly, poweredOn: false, testingMotorId: null },
     stackLayers: session.stackLayers,
     equipment,
     stackId: session.stackId,
@@ -121,6 +130,7 @@ export function parseSession(raw: string | null, now = Date.now()): FreeAssembly
     mistakes: session.mistakes,
     timer: { ...session.timer, runningSince: session.timer.started && !session.timer.finished ? now : null },
     summaryDismissed: session.summaryDismissed,
+    lastAttempt: session.lastAttempt,
   };
 }
 

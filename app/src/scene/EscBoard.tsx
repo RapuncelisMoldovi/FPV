@@ -109,6 +109,17 @@ function EscMotorPads() {
           <meshStandardMaterial color="#d5b359" metalness={0.8} roughness={0.25} />
         </mesh>
       )))}
+    </group>
+  );
+}
+
+/**
+ * The power input of the board is its two bare pads. The battery wires are not part of the board:
+ * the only power wires in the scene are the ones the user solders from the XT60.
+ */
+function EscBatteryPads() {
+  return (
+    <group>
       {Object.values(ESC_BATTERY_PADS).map((position) => (
         <group key={position[0]} position={position}>
           <mesh>
@@ -120,31 +131,6 @@ function EscMotorPads() {
             <meshStandardMaterial color="#282c27" />
           </mesh>
         </group>
-      ))}
-    </group>
-  );
-}
-
-function BatteryLeads() {
-  const geometries = useMemo(() => [
-    new TubeGeometry(new CatmullRomCurve3([
-      { x: -0.52, y: 0.1, z: 1.95 },
-      { x: -0.52, y: 0.08, z: 2.35 },
-      { x: -0.68, y: -0.02, z: 2.8 },
-    ].map((p) => new Vector3(p.x, p.y, p.z))), 16, 0.075, 10, false),
-    new TubeGeometry(new CatmullRomCurve3([
-      { x: 0.52, y: 0.1, z: 1.95 },
-      { x: 0.52, y: 0.08, z: 2.35 },
-      { x: 0.68, y: -0.02, z: 2.8 },
-    ].map((p) => new Vector3(p.x, p.y, p.z))), 16, 0.075, 10, false),
-  ], []);
-  useEffect(() => () => geometries.forEach((geometry) => geometry.dispose()), [geometries]);
-  return (
-    <group>
-      {geometries.map((geometry, index) => (
-        <mesh key={index} geometry={geometry} castShadow>
-          <meshStandardMaterial color={index === 0 ? "#a43d32" : "#202522"} roughness={0.65} />
-        </mesh>
       ))}
     </group>
   );
@@ -266,7 +252,7 @@ export function EscBoard({
           ))}
         </ComponentVisual>
         <ComponentVisual id="pads"><EscMotorPads /></ComponentVisual>
-        <ComponentVisual id="power-input"><BatteryLeads /></ComponentVisual>
+        <ComponentVisual id="power-input"><EscBatteryPads /></ComponentVisual>
         <ComponentVisual id="connectors">
           <mesh position={[0, 0.16, -1.58]} castShadow>
             <boxGeometry args={[0.95, 0.24, 0.32]} />
@@ -274,7 +260,7 @@ export function EscBoard({
           </mesh>
         </ComponentVisual>
         <ComponentTarget id="esc" position={[0, 0.28, 1.66]} size={[2.4, 0.3, 0.26]} disabled={targetsDisabled} />
-        <ComponentTarget id="power-input" position={[0, 0.08, 2.38]} size={[1.8, 0.38, 1.04]} disabled={targetsDisabled} />
+        <ComponentTarget id="power-input" position={[0, 0.11, 1.97]} size={[1.72, 0.14, 0.36]} disabled={targetsDisabled} />
         {mosfets.map(({ position }, index) => (
           <ComponentTarget
             key={`mosfet-target-${index}`}

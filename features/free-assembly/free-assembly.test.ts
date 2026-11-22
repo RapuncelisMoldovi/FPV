@@ -47,8 +47,11 @@ import {
   setPropellerNut,
   getInstalledTarget,
   getMotorFastenerBlockReason,
+  getMotorDirectionConfirmationBlockReason,
+  getMotorSpin,
   isMotorWindingTouched,
   MOTOR_PART_IDS,
+  MOTOR_SPIN,
   POLARITIES,
   isStackInstalled,
   isStackSecured,
@@ -82,6 +85,17 @@ import {
   toggleDroneFlightCheck,
   toggleDronePart,
   toggleDronePower,
+  applyProbe,
+  getPowerFault,
+  getPowerOnOutcome,
+  getProbeBlockReason,
+  getXt60LeadContact,
+  readProbe,
+  reverseMotorDirectionInEsc,
+  setCurrentLimiter,
+  startMotorTest,
+  stopMotorTest,
+  swapMotorPhaseWires,
 } from "./free-assembly.js";
 import { describeBlockReason, type BlockReason } from "./mistakes.js";
 
@@ -125,9 +139,23 @@ function withPropellers(state: ReturnType<typeof createFreeAssemblyState>) {
   return PROPELLER_PART_IDS.reduce((next, id) => setPropellerNut(setDronePartInstalled(next, id, true), id, true), state);
 }
 
+function checkAllMotors(state: AssemblyState) {
+  let next = state.poweredOn ? state : toggleDronePower(state);
+  for (const id of MOTOR_PART_IDS) {
+    next = startMotorTest(next, id);
+    next = confirmMotorDirection(next, id, getMotorSpin(next, id));
+    if (getMotorSpin(next, id) !== MOTOR_SPIN[id]) {
+      next = reverseMotorDirectionInEsc(next, id);
+      next = startMotorTest(next, id);
+      next = confirmMotorDirection(next, id, getMotorSpin(next, id));
+    }
+  }
+  return next;
+}
+
 /** Powers the drone, checks the motor spin and disconnects the battery again. */
 function benchTest(state: ReturnType<typeof createFreeAssemblyState>) {
-  return toggleDronePower(confirmMotorDirection(toggleDronePower(state)));
+  return toggleDronePower(checkAllMotors(state));
 }
 
 function withAllParts(state = createFreeAssemblyState()) {
@@ -284,10 +312,13 @@ describe("free drone assembly", () => {
     state = completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity");
     state = toggleDronePower(state);
     expect(state.powerTested).toBe(false);
-    expect(confirmMotorDirection(withAllParts())).toEqual(withAllParts());
-    state = confirmMotorDirection(state);
-    expect(state.powerTested).toBe(true);
+    expect(confirmMotorDirection(withAllParts(), "motor.0", "cw")).toEqual(withAllParts());
+    state = startMotorTest(state, "motor.0");
+    state = confirmMotorDirection(state, "motor.0", "cw");
+    expect(state.powerTested).toBe(false);
     expect(setDronePartInstalled(state, "propeller.0", true).parts["propeller.0"].installed).toBe(false);
+    state = checkAllMotors(state);
+    expect(state.powerTested).toBe(true);
     state = toggleDronePower(state);
     state = setDronePartInstalled(state, "propeller.0", true);
     expect(state.parts["propeller.0"].installed).toBe(true);
@@ -531,7 +562,7 @@ describe("free drone assembly", () => {
     expect(text(getPowerLeadBlockReason(state, "insulate"))).toContain("Термоусадка не надета");
 
     state = fitXt60Heatshrink(desolderXt60(state));
-    expect(state.xt60).toEqual({ heatshrinkFitted: true, connector: { positive: false, negative: false }, insulated: false });
+    expect(state.xt60).toEqual({ heatshrinkFitted: true, connector: { positive: false, negative: false }, reversed: false, insulated: false });
     state = solderXt60Lead(state, "positive", "positive");
     expect(insulateXt60(state)).toBe(state);
     state = solderXt60Lead(state, "negative", "negative");
@@ -540,14 +571,21 @@ describe("free drone assembly", () => {
     expect(desolderXt60(state).xt60.heatshrinkFitted).toBe(false);
   });
 
-  it("refuses a battery wire on the opposite XT60 contact", () => {
+  it("accepts a battery wire on the opposite XT60 contact and keeps the connector reversed", () => {
     const state = fitXt60Heatshrink(withSecuredStack());
-    expect(solderXt60Lead(state, "positive", "negative")).toBe(state);
-    expect(solderXt60Lead(state, "negative", "positive")).toBe(state);
-    expect(solderXt60Lead(state, "positive", "positive").xt60.connector.positive).toBe(true);
-    expect(getXt60LeadBlockReason(state, "positive", "negative")?.type).toBe("xt60");
-    expect(text(getXt60LeadBlockReason(state, "positive", "negative"))).toContain("Переполюсовка");
-    expect(getXt60LeadBlockReason(state, "positive", "positive")).toBeNull();
+    expect(getXt60LeadBlockReason(state, "positive", "negative")).toBeNull();
+    expect(solderXt60Lead(state, "positive", "positive").xt60.reversed).toBe(false);
+    let swapped = solderXt60Lead(state, "positive", "negative");
+    expect(swapped.xt60.reversed).toBe(true);
+    expect(getXt60LeadContact(swapped, "positive")).toBe("negative");
+    expect(getXt60LeadContact(swapped, "negative")).toBeNull();
+    // The other wire only fits the contact that is still free.
+    expect(getXt60LeadBlockReason(swapped, "negative", "negative")?.type).toBeNull();
+    expect(solderXt60Lead(swapped, "negative", "negative")).toBe(swapped);
+    swapped = solderXt60Lead(swapped, "negative", "positive");
+    expect(swapped.xt60.connector).toEqual({ positive: true, negative: true });
+    expect(swapped.xt60.reversed).toBe(true);
+    expect(desolderXt60(swapped).xt60.reversed).toBe(false);
   });
 
   it("explains a refused soldering attempt by its kind of mistake", () => {
@@ -574,15 +612,16 @@ describe("free drone assembly", () => {
     expect(getDronePartRemovalBlockReason(installPart(state, "frame.bottom"), "frame.bottom")?.type).toBe("order");
   });
 
-  it("fixes the power lead only after the XT60 contacts are insulated", () => {
+  it("requires the XT60 connector but allows bare contacts while routing the power lead", () => {
     let state = withSecuredStack();
     state = getHarnessWireIds("power").reduce(solderDroneWire, state);
     state = insulateCapacitor(state);
     expect(setHarnessRoute(state, "power", "short")).toBe(state);
-    expect(text(getHarnessBlockReason(state, "power"))).toContain("термоусадкой");
+    expect(text(getHarnessBlockReason(state, "power"))).toContain("разъёму XT60");
     state = fitXt60Heatshrink(state);
     for (const lead of POLARITIES) state = solderXt60Lead(state, lead, lead);
-    state = tieHarness(insulateXt60(state), "power");
+    state = tieHarness(state, "power");
+    expect(state.xt60.insulated).toBe(false);
     expect(isWireRouted(state, "xt60:positive")).toBe(true);
     expect(desolderXt60(state).harnesses.power).toEqual({ routeId: null, tied: false });
   });
@@ -822,12 +861,13 @@ describe("free drone assembly", () => {
     expect(getRecommendedStep(state)).toBe("уложить и закрепить стяжкой — жгут видеопередатчика");
 
     state = withAllParts();
-    expect(getRecommendedStep(state)).toBe("отметить проверку «Полярность и питание»");
+    expect(getRecommendedStep(state)).toBe("прозвонить полярность питания мультиметром");
+    expect(getRecommendedStep(completeDroneCheck(state, "polarity"))).toBe("прозвонить силовую цепь на короткое замыкание");
     state = completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity");
     expect(getRecommendedStep(state)).toBe("подключить аккумулятор для пробного включения");
     state = toggleDronePower(state);
     expect(getRecommendedStep(state)).toBe("сверить направление вращения моторов");
-    state = confirmMotorDirection(state);
+    state = checkAllMotors(state);
     expect(getRecommendedStep(state)).toContain("отключить аккумулятор");
     state = toggleDronePower(state);
     expect(getRecommendedStep(state)).toBe("установить «Пропеллер 1»");
@@ -895,5 +935,176 @@ describe("free drone assembly", () => {
   it("does not run checks without a stack", () => {
     const state = completeDroneCheck(createFreeAssemblyState(), "polarity");
     expect(state.polarityChecked).toBe(false);
+  });
+});
+
+describe("first power-up", () => {
+  const reversedDrone = () => {
+    const state = withAllParts();
+    return { ...state, xt60: { ...state.xt60, reversed: true } };
+  };
+  const bareDrone = () => {
+    const state = withAllParts();
+    return { ...state, xt60: { ...state.xt60, insulated: false } };
+  };
+
+  it("reads a sound power rail and completes each check with its own pair of points", () => {
+    const state = withAllParts();
+    expect(getPowerFault(state)).toBeNull();
+    expect(readProbe(state, "xt60.positive", "esc.positive")).toEqual({ beep: true, check: "polarity", passed: true, fault: null });
+    expect(readProbe(state, "esc.negative", "xt60.negative")).toMatchObject({ beep: true, check: "polarity", passed: true });
+    expect(readProbe(state, "xt60.positive", "xt60.negative")).toEqual({ beep: false, check: "continuity", passed: true, fault: null });
+    expect(readProbe(state, "esc.positive", "esc.negative")).toMatchObject({ beep: false, check: "continuity", passed: true });
+    expect(readProbe(state, "xt60.positive", "esc.negative")).toEqual({ beep: false, check: null, passed: false, fault: null });
+    expect(readProbe(state, "xt60.positive", "xt60.positive")).toBeNull();
+
+    const polarity = applyProbe(state, "xt60.negative", "esc.negative");
+    expect(polarity.polarityChecked).toBe(true);
+    expect(polarity.continuityChecked).toBe(false);
+    expect(applyProbe(polarity, "xt60.positive", "esc.negative")).toBe(polarity);
+    expect(applyProbe(polarity, "esc.positive", "esc.negative").continuityChecked).toBe(true);
+  });
+
+  it("gives away swapped XT60 wires on the polarity probe only", () => {
+    const state = reversedDrone();
+    expect(getPowerFault(state)).toBe("reversed");
+    const straight = readProbe(state, "xt60.positive", "esc.positive");
+    expect(straight).toMatchObject({ beep: false, check: "polarity", passed: false });
+    expect(straight?.fault?.type).toBe("xt60");
+    expect(text(straight?.fault ?? null)).toContain("перепутаны");
+    expect(readProbe(state, "xt60.positive", "esc.negative")?.fault?.type).toBe("xt60");
+    expect(completeDroneCheck(state, "polarity")).toBe(state);
+    expect(completeDroneCheck(state, "continuity").continuityChecked).toBe(true);
+  });
+
+  it("gives away bare XT60 contacts as a short on every pair of points", () => {
+    const state = bareDrone();
+    expect(getPowerFault(state)).toBe("short");
+    const short = readProbe(state, "xt60.positive", "xt60.negative");
+    expect(short).toMatchObject({ beep: true, check: "continuity", passed: false });
+    expect(text(short?.fault ?? null)).toContain("термоусадкой");
+    expect(completeDroneCheck(state, "continuity")).toBe(state);
+    expect(insulateXt60(state).xt60.insulated).toBe(true);
+    expect(getPowerFault(insulateXt60(state))).toBeNull();
+  });
+
+  it("does not name the fix when a bad reading is told in an exam", () => {
+    const fault = readProbe(reversedDrone(), "xt60.positive", "esc.positive")?.fault ?? null;
+    expect(fault && describeBlockReason(fault, "exam")).not.toContain("отпаяйте");
+    expect(fault && describeBlockReason(fault, "training")).toContain("отпаяйте");
+  });
+
+  it("requires observing each motor and fixes the initially reversed motor in ESC", () => {
+    let state = toggleDronePower(completeDroneCheck(completeDroneCheck(withAllParts(), "polarity"), "continuity"));
+    expect(getMotorSpin(state, "motor.2")).toBe("cw");
+    expect(MOTOR_SPIN["motor.2"]).toBe("ccw");
+
+    const running = startMotorTest(state, "motor.2");
+    expect(running.testingMotorId).toBe("motor.2");
+    expect(stopMotorTest(running).testingMotorId).toBeNull();
+    state = startMotorTest(running, "motor.2");
+    const wrongObservation = confirmMotorDirection(state, "motor.2", "ccw");
+    expect(wrongObservation).toBe(state);
+    expect(getMotorDirectionConfirmationBlockReason(state, "motor.2", "ccw")?.type).toBe("orientation");
+
+    state = confirmMotorDirection(state, "motor.2", "cw");
+    expect(state.motorDirectionChecks["motor.2"]).toBe(true);
+    expect(state.powerTested).toBe(false);
+    expect(state.testingMotorId).toBeNull();
+
+    state = reverseMotorDirectionInEsc(state, "motor.2");
+    expect(getMotorSpin(state, "motor.2")).toBe("ccw");
+    expect(state.motorDirectionChecks["motor.2"]).toBe(false);
+    state = checkAllMotors(state);
+    expect(state.powerTested).toBe(true);
+    expect(state.testingMotorId).toBeNull();
+  });
+
+  it("swaps two phases only without power and repeats all electrical checks", () => {
+    let state = toggleDronePower(completeDroneCheck(completeDroneCheck(withAllParts(), "polarity"), "continuity"));
+    state = startMotorTest(state, "motor.2");
+    state = confirmMotorDirection(state, "motor.2", "cw");
+    expect(swapMotorPhaseWires(state, "motor.2")).toBe(state);
+
+    state = toggleDronePower(state);
+    expect(state.testingMotorId).toBeNull();
+    state = swapMotorPhaseWires(state, "motor.2");
+    expect(getMotorSpin(state, "motor.2")).toBe("ccw");
+    expect(state.polarityChecked).toBe(false);
+    expect(state.continuityChecked).toBe(false);
+    expect(Object.values(state.motorDirectionChecks).every((checked) => !checked)).toBe(true);
+
+    state = completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity");
+    state = checkAllMotors(state);
+    expect(state.powerTested).toBe(true);
+  });
+
+  it("refuses a blind power-up and lets the limiter stand in for the probes", () => {
+    const state = withAllParts();
+    const blind = getPowerOnOutcome(state);
+    expect(blind.kind).toBe("blocked");
+    expect(blind.kind === "blocked" && blind.reason?.type).toBe("power-safety");
+    expect(toggleDronePower(state).poweredOn).toBe(false);
+
+    const limited = setCurrentLimiter(state, true);
+    expect(limited.limiterFitted).toBe(true);
+    expect(getPowerOnOutcome(limited).kind).toBe("on");
+    expect(toggleDronePower(limited).poweredOn).toBe(true);
+
+    const probed = completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity");
+    expect(getPowerOnOutcome(probed).kind).toBe("on");
+  });
+
+  it("requires the limiter to be removed after the bench test and before flight", () => {
+    let state = benchTest(setCurrentLimiter(withAllParts(), true));
+    expect(state.powerTested).toBe(true);
+    expect(state.limiterFitted).toBe(true);
+    expect(getRecommendedStep(state)).toBe("снять ограничитель тока после пробного включения");
+    expect(setDronePartInstalled(state, "propeller.0", true)).toBe(state);
+    expect(text(getDronePartBlockReason(state, "propeller.0"))).toContain("Снимите ограничитель");
+
+    const legacyReady = withPropellers({ ...state, limiterFitted: false });
+    const limiterLeftOn = { ...legacyReady, limiterFitted: true };
+    expect(toggleDroneFlightCheck(limiterLeftOn, "area")).toBe(limiterLeftOn);
+    expect(isDroneFlightReady({ ...limiterLeftOn, flightChecks: { propellers: true, battery: true, control: true, area: true } })).toBe(false);
+
+    state = setCurrentLimiter(state, false);
+    state = withPropellers(state);
+    for (const id of FLIGHT_CHECK_IDS) state = toggleDroneFlightCheck(state, id);
+    expect(isDroneFlightReady(state)).toBe(true);
+    expect(setCurrentLimiter(legacyReady, true)).toBe(legacyReady);
+  });
+
+  it("stops a faulty rail at the limiter and burns the ESC without one", () => {
+    for (const faulty of [reversedDrone(), bareDrone()]) {
+      const direct = getPowerOnOutcome(faulty);
+      expect(direct.kind).toBe("damaged");
+      expect(direct.kind === "damaged" && direct.reason.type).toBe("power-safety");
+      expect(toggleDronePower(faulty).poweredOn).toBe(false);
+
+      const protectedRail = setCurrentLimiter(faulty, true);
+      const limited = getPowerOnOutcome(protectedRail);
+      expect(limited.kind).toBe("limited");
+      expect(limited.kind === "limited" && limited.reason.type).toBe("xt60");
+      expect(toggleDronePower(protectedRail).poweredOn).toBe(false);
+    }
+  });
+
+  it("keeps the probes and the limiter away from a powered drone", () => {
+    const powered = toggleDronePower(setCurrentLimiter(withAllParts(), true));
+    expect(powered.poweredOn).toBe(true);
+    expect(getProbeBlockReason(powered)?.type).toBe("power-safety");
+    expect(readProbe(powered, "xt60.positive", "xt60.negative")).toBeNull();
+    expect(setCurrentLimiter(powered, false)).toBe(powered);
+    expect(getProbeBlockReason(createFreeAssemblyState())?.type).toBeNull();
+  });
+
+  it("lays the power harness over bare contacts but not without the connector", () => {
+    const state = withAllParts();
+    const bare = { ...state, xt60: { ...state.xt60, insulated: false } };
+    expect(getHarnessBlockReason(bare, "power")).toBeNull();
+    const loose = { ...state, xt60: { ...state.xt60, connector: { positive: false, negative: true } } };
+    expect(getHarnessBlockReason(loose, "power")?.type).toBe("order");
+    expect(text(getHarnessBlockReason(loose, "power"))).toContain("разъёму XT60");
   });
 });

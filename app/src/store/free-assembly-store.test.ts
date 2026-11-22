@@ -1,10 +1,39 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { createFreeAssemblyState, getWireBoard } from "../../../features/free-assembly/free-assembly.js";
+import { createFreeAssemblyState, getWireBoard, HARNESS_ROUTES, MOTOR_PART_IDS, MOTOR_SPIN, type FreeAssemblyState } from "../../../features/free-assembly/free-assembly.js";
 import { FLIGHT_STACKS } from "../config/flight-stacks";
 import { getFlightStack } from "../config/flight-stacks";
 import { getDroneWireDefinitions, solderViewKeepsNode } from "../config/drone-wiring";
 import { useStackStore } from "./stack-store";
 import { selectSolderViewClear, useFreeAssemblyStore } from "./free-assembly-store";
+
+function createFlightReadyAssembly(): FreeAssemblyState {
+  const base = createFreeAssemblyState();
+  return {
+    ...base,
+    parts: Object.fromEntries(Object.entries(base.parts).map(([id, part]) => [id, {
+      ...part,
+      installed: true,
+      locked: true,
+      orientation: part.orientation === undefined ? undefined : 0,
+      fastenersInstalled: part.fastenersInstalled === undefined ? undefined : true,
+      screwLength: part.screwLength === undefined ? undefined : "m3x8",
+      balanceLeadTucked: part.balanceLeadTucked === undefined ? undefined : true,
+      antennaInstalled: part.antennaInstalled === undefined ? undefined : true,
+    }])) as FreeAssemblyState["parts"],
+    motorDirections: { ...MOTOR_SPIN },
+    motorDirectionChecks: Object.fromEntries(MOTOR_PART_IDS.map((id) => [id, true])) as FreeAssemblyState["motorDirectionChecks"],
+    testingMotorId: null,
+    solderedWires: Object.fromEntries(Object.keys(base.solderedWires).map((id) => [id, true])),
+    harnesses: Object.fromEntries(Object.entries(base.harnesses).map(([id]) => [id, {
+      routeId: HARNESS_ROUTES[id as keyof typeof HARNESS_ROUTES].find((route) => route.defect === null)!.id,
+      tied: true,
+    }])) as FreeAssemblyState["harnesses"],
+    xt60: { heatshrinkFitted: true, connector: { positive: true, negative: true }, reversed: false, insulated: true },
+    capacitorInsulated: true,
+    flightChecks: { propellers: true, battery: true, control: true, area: true },
+    powerTested: true,
+  };
+}
 
 function installStackBase() {
   const store = useFreeAssemblyStore.getState();
@@ -37,6 +66,7 @@ function secureStack() {
 describe("free assembly interaction store", () => {
   beforeEach(() => {
     useFreeAssemblyStore.getState().reset();
+    useFreeAssemblyStore.setState({ lastAttempt: null });
     useFreeAssemblyStore.getState().setMode("training");
     useStackStore.getState().selectStack("speedybee-f405-v4");
   });
@@ -308,14 +338,16 @@ describe("free assembly interaction store", () => {
     expect(useFreeAssemblyStore.getState().stackLayers.upper).toEqual([0, 0, 0]);
   });
 
-  it("explains a swapped XT60 contact and a forgotten heat-shrink", () => {
+  it("accepts a swapped XT60 contact silently and explains a forgotten heat-shrink", () => {
     installStackBase();
     const store = useFreeAssemblyStore.getState();
     store.solderXt60Lead("positive", "negative");
-    expect(useFreeAssemblyStore.getState().assembly.xt60.connector.positive).toBe(false);
-    expect(useFreeAssemblyStore.getState().wiringFeedback?.text).toContain("Переполюсовка");
-    store.solderXt60Lead("positive", "positive");
+    expect(useFreeAssemblyStore.getState().assembly.xt60).toMatchObject({ connector: { positive: true, negative: false }, reversed: true });
+    expect(useFreeAssemblyStore.getState().wiringFeedback?.type).toBe("success");
+    expect(useFreeAssemblyStore.getState().mistakes).toHaveLength(0);
     store.solderXt60Lead("negative", "negative");
+    expect(useFreeAssemblyStore.getState().assembly.xt60.connector.negative).toBe(false);
+    store.solderXt60Lead("negative", "positive");
     useFreeAssemblyStore.getState().insulateXt60();
     expect(useFreeAssemblyStore.getState().assembly.xt60.insulated).toBe(false);
     expect(useFreeAssemblyStore.getState().wiringFeedback?.text).toContain("Термоусадка не надета");
@@ -324,7 +356,7 @@ describe("free assembly interaction store", () => {
     useFreeAssemblyStore.getState().solderXt60Lead("positive", "positive");
     useFreeAssemblyStore.getState().solderXt60Lead("negative", "negative");
     useFreeAssemblyStore.getState().insulateXt60();
-    expect(useFreeAssemblyStore.getState().assembly.xt60.insulated).toBe(true);
+    expect(useFreeAssemblyStore.getState().assembly.xt60).toMatchObject({ insulated: true, reversed: false });
   });
 
   it("maps every wire to the board its pad is on", () => {
@@ -474,7 +506,7 @@ describe("free assembly interaction store", () => {
     const store = useFreeAssemblyStore.getState();
     store.setPartInstalled("frame.top", true);
     store.setPartInstalled("frame.top", true);
-    expect(useFreeAssemblyStore.getState().mistakes).toEqual([expect.objectContaining({ type: "order", subject: "Верхняя пластина" })]);
+    expect(useFreeAssemblyStore.getState().mistakes).toEqual([expect.objectContaining({ type: "order", subject: "Верхняя пластина", problem: expect.any(String), consequence: expect.any(String), fix: expect.any(String) })]);
     useFreeAssemblyStore.getState().setPartInstalled("frame.bottom", true);
     useFreeAssemblyStore.getState().undo();
     expect(useFreeAssemblyStore.getState().mistakes).toHaveLength(1);
@@ -521,6 +553,44 @@ describe("free assembly interaction store", () => {
     expect(useFreeAssemblyStore.getState().timer.runningSince).toBeNull();
     useFreeAssemblyStore.getState().resumeTimer();
     expect(useFreeAssemblyStore.getState().timer.runningSince).not.toBeNull();
+  });
+
+  it("resumes the finished clock when the build changes and reopens its summary", () => {
+    useFreeAssemblyStore.setState({
+      assembly: createFlightReadyAssembly(),
+      timer: { elapsedMs: 5000, runningSince: null, started: true, finished: true },
+      summaryDismissed: false,
+    });
+
+    useFreeAssemblyStore.getState().toggleFlightCheck("area");
+    expect(useFreeAssemblyStore.getState().assembly.flightChecks.area).toBe(false);
+    expect(useFreeAssemblyStore.getState().timer.finished).toBe(false);
+    expect(useFreeAssemblyStore.getState().timer.runningSince).not.toBeNull();
+
+    useFreeAssemblyStore.getState().toggleFlightCheck("area");
+    expect(useFreeAssemblyStore.getState().timer.finished).toBe(true);
+    expect(useFreeAssemblyStore.getState().timer.elapsedMs).toBeGreaterThanOrEqual(5000);
+    useFreeAssemblyStore.getState().dismissSummary();
+    expect(useFreeAssemblyStore.getState().summaryDismissed).toBe(true);
+    useFreeAssemblyStore.getState().reopenSummary();
+    expect(useFreeAssemblyStore.getState().summaryDismissed).toBe(false);
+  });
+
+  it("keeps the completed attempt for comparison after reset and a new build", () => {
+    const mistakes = [{ type: "order" as const, subject: "Верхняя пластина", atMs: 1000, problem: "Рано.", consequence: "Разборка.", fix: "Завершите монтаж." }];
+    useFreeAssemblyStore.setState({
+      assembly: createFlightReadyAssembly(),
+      mistakes,
+      lastAttempt: null,
+      timer: { elapsedMs: 5000, runningSince: null, started: true, finished: true },
+    });
+
+    useFreeAssemblyStore.getState().reset();
+    expect(useFreeAssemblyStore.getState().lastAttempt).toMatchObject({ elapsedMs: 5000, mode: "training", mistakes });
+    useFreeAssemblyStore.getState().startAssembly();
+    expect(useFreeAssemblyStore.getState().lastAttempt?.elapsedMs).toBe(5000);
+    expect(useFreeAssemblyStore.getState().mistakes).toEqual([]);
+    expect(useFreeAssemblyStore.getState().timer.finished).toBe(false);
   });
 
   it("clears the journal and the clock for a new assembly", () => {

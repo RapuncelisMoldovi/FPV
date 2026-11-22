@@ -1,73 +1,36 @@
-# React + TypeScript + Vite
+# FPV / SOLDER LAB
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Русскоязычный тренажёр электромонтажа и сборки FPV-дрона. В приложении два раздела:
 
-Currently, two official plugins are available:
+- **Свободная сборка** — комплектация, 3D-монтаж, ручное подключение проводов, укладка жгутов, прозвонка, пробное включение и отдельная проверка направления каждого мотора.
+- **Самопроверка** — вопросы по устройству выбранного стека и ошибкам сборки. Стек для вопросов выбирается независимо от текущей сборки.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+## Команды
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+npm install
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+Проверки:
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+npm run test:ui
+npm run build
+npm run lint
+npm run test:e2e
 ```
+
+`test:e2e` собирает production-версию и запускает основной браузерный сценарий `verify-app.mjs`. Его артефакты сохраняются в `.verification/`.
+
+Из корня репозитория также доступны `npm test` и `npm run typecheck` для предметной логики и всех модульных тестов. В корне и в `app/` разные зависимости и версии TypeScript, поэтому команды нужно запускать в соответствующем каталоге.
+
+## Структура
+
+- `src/components/` — рабочие экраны, панели, карточки операций и диалоги.
+- `src/store/` — Zustand-сторы, история, таймер и сохранение сессии.
+- `src/config/` — оборудование, стеки, распиновка и вопросы.
+- `src/scene/` — React Three Fiber-сцена и взаимодействие с моделями.
+- `../features/free-assembly/` — независимые предметные правила и их тесты.
+
+Прогресс сборки и предыдущая завершённая попытка сохраняются локально в браузере. Итог содержит хронологию ошибок и сравнение попыток. Учётные записи и серверная часть не используются. Правила работы с проектом описаны в `../AGENTS.md`, предложения по развитию — в `../IMPROVEMENT_PLAN.md`.

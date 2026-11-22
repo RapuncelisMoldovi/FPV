@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "@playwright/test";
 import { PerspectiveCamera, Vector3 } from "three";
-import { DRONE_PART_LABELS, DRONE_PART_LAYOUT, HARNESS_IDS, HARNESS_MARKER_HEIGHT, HARNESS_ROUTES, getHarnessHandleHome } from "../features/free-assembly/free-assembly.ts";
+import { DRONE_PART_LABELS, DRONE_PART_LAYOUT, HARNESS_IDS, HARNESS_MARKER_HEIGHT, HARNESS_ROUTES, MOTOR_PART_IDS, MOTOR_SPIN, getHarnessHandleHome } from "../features/free-assembly/free-assembly.ts";
 import { droneTargetKey, getDroneWireDefinitions } from "./src/config/drone-wiring.ts";
 import { FLIGHT_STACKS, resolveBoardConnection } from "./src/config/flight-stacks.ts";
 
@@ -41,6 +41,22 @@ try {
   await waitForServer();
   browser = await chromium.launch({ headless: true, args: ["--use-angle=swiftshader", "--enable-webgl"] });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1 });
+  await page.addInitScript(() => {
+    const removeChild = Node.prototype.removeChild;
+    Node.prototype.removeChild = function (child) {
+      try {
+        return removeChild.call(this, child);
+      } catch (error) {
+        console.error("removeChild diagnostics", {
+          parent: `${this.nodeName}.${this.className}`,
+          child: `${child.nodeName}.${child.className}`,
+          text: child.textContent?.slice(0, 200),
+          stack: new Error().stack,
+        });
+        throw error;
+      }
+    };
+  });
   // The side panel shows one section at a time. Before acting on a control, open the section it lives in,
   // the way a user would with the section switcher.
   const locatorPrototype = Object.getPrototypeOf(page.locator("body"));
@@ -80,8 +96,9 @@ try {
     await content.waitFor({ state: "hidden" });
   };
   page.on("console", (message) => {
-    if (message.type() === "error") consoleErrors.push(message.text());
+    if (message.type() === "error") consoleErrors.push(`${message.text()} ${JSON.stringify(message.location())}`);
   });
+  page.on("pageerror", (error) => consoleErrors.push(error.stack ?? error.message));
   page.on("response", (response) => {
     if (response.status() === 404) failedResponses.push(response.url());
   });
@@ -111,6 +128,10 @@ try {
   check("6S battery on 2400KV motors is flagged", (await page.locator(".equipment-warning").textContent())?.includes("3–4S"));
   await motorGroup.getByRole("radio", { name: /1700KV/ }).click();
   check("Warning clears with compatible motors", await page.locator(".equipment-warning").count() === 0);
+  await page.locator(".stack-option").filter({ hasText: "T-Motor" }).click();
+  check("SmartAudio VTX on a Tramp stack is flagged", (await page.locator(".equipment-warning").textContent())?.includes("SmartAudio") && (await page.locator(".equipment-warning").textContent())?.includes("IRC Tramp"));
+  await page.locator(".stack-option").filter({ hasText: "SpeedyBee" }).click();
+  check("Matching VTX protocol clears the warning", await page.locator(".equipment-warning").count() === 0);
   check("Training mode is chosen by default", await page.locator(".assembly-mode-option[data-mode='training'] [data-slot='radio']").getAttribute("aria-checked") === "true");
   check("Setup summary reflects selected equipment", (await page.locator(".equipment-summary").textContent())?.includes("Caddx Ratel 2") && (await page.locator(".equipment-summary").textContent())?.includes("iFlight Nazgul5 V3"));
   check("No equipment setup desktop overflow", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
@@ -268,6 +289,35 @@ try {
     return owner.id ? `#${owner.id}` : `.${String(owner.getAttribute("class")).trim().split(/\s+/).join(".")}`;
   }, point);
   const readSceneState = async () => JSON.parse(await page.evaluate(() => window.render_scene_to_text?.() ?? "null"));
+  const checkMotorDirections = async (fixMethod = "esc") => {
+    for (const id of MOTOR_PART_IDS) {
+      const actual = (await readSceneState()).motorDirections[id];
+      await page.locator(`[data-motor-start="${id}"]`).click();
+      check(`${id} starts individually in the scene`, (await readSceneState()).testingMotorId === id);
+      await page.locator(`[data-motor-observe="${id}:${actual}"]`).click();
+      if (actual !== MOTOR_SPIN[id]) {
+        check(`${id} wrong direction is discovered`, await page.locator(`[data-motor-row="${id}"]`).getAttribute("data-checked") === "true" && (await page.locator(".assembly-feedback.error").textContent())?.includes("перевернётся"));
+        if (fixMethod === "phases") {
+          await page.getByRole("button", { name: "Отключить аккумулятор", exact: true }).click();
+          await page.locator(`[data-motor-phases="${id}"]`).click();
+          check(`${id} is corrected by swapping phases`, (await readSceneState()).motorDirections[id] === MOTOR_SPIN[id] && (await readSceneState()).motorDirectionChecks[id] === false);
+          await runSafetyChecks();
+          await page.getByRole("button", { name: "Подключить аккумулятор", exact: true }).click();
+        } else {
+          await page.locator(`[data-motor-esc="${id}"]`).click();
+        }
+        await page.locator(`[data-motor-start="${id}"]`).click();
+        await page.locator(`[data-motor-observe="${id}:${MOTOR_SPIN[id]}"]`).click();
+        check(`${id} is corrected and observed again`, (await readSceneState()).motorDirections[id] === MOTOR_SPIN[id]);
+        if (fixMethod === "phases") {
+          await checkMotorDirections();
+          return;
+        }
+      }
+      check(`${id} direction is confirmed`, (await readSceneState()).motorDirectionChecks[id] === true);
+    }
+    check("All motor checks complete the bench test", (await page.locator(".vtx-preview").textContent())?.includes("DISARMED"), JSON.stringify((await readSceneState()).motorDirectionChecks));
+  };
   const createFreeProjector = async () => {
     const box = await freeCanvas.boundingBox();
     if (!box) throw new Error("Free assembly canvas bounds unavailable");
@@ -390,6 +440,17 @@ try {
     }
   };
   const insulateXt60 = () => page.getByRole("button", { name: "Закрыть контакты термоусадкой", exact: true }).click();
+  const probeSelect = page.getByRole("combobox", { name: "Красный щуп", exact: true });
+  const checkState = (id) => page.locator(`.preflight-status[data-check="${id}"]`);
+  const probeRail = async (red, black) => {
+    await chooseOption(probeSelect, red);
+    await chooseOption(page.getByRole("combobox", { name: "Чёрный щуп", exact: true }), black);
+    await page.locator("[data-probe]").click();
+  };
+  const runSafetyChecks = async () => {
+    await probeRail("xt60.positive", "esc.positive");
+    await probeRail("xt60.positive", "xt60.negative");
+  };
   const prepareXt60 = async () => {
     await chooseOption(wiringNode, "xt60");
     if (await powerLead.getAttribute("data-insulated") === "true") return;
@@ -459,7 +520,7 @@ try {
   };
   const strapBattery = async () => {
     await partCard.getByRole("button", { name: "Затянуть ремень", exact: true }).click();
-    check("Strapped battery still needs its balance lead tucked", await partState("battery").getAttribute("data-fasteners") === "true" && (await page.locator(".preflight-readiness").textContent())?.includes("балансировочный") && await page.getByRole("checkbox", { name: /Полярность и питание/ }).isDisabled());
+    check("Strapped battery still needs its balance lead tucked", await partState("battery").getAttribute("data-fasteners") === "true" && (await page.locator(".preflight-readiness").textContent())?.includes("балансировочный") && await probeSelect.isDisabled());
     await partCard.getByRole("button", { name: "Заправить балансировочный разъём", exact: true }).click();
     check("Tucked balance lead closes the battery card", await partCard.count() === 0);
   };
@@ -581,7 +642,7 @@ try {
   await dragFreePart("frame.top", true, false, false);
   check("Top plate requires mechanical stack fastening", (await page.locator(".assembly-feedback.error").textContent())?.includes("крепёж стека"));
   check("Installing parts does not attach wires", await page.locator(".wiring-panel").getAttribute("data-soldered-count") === "0");
-  check("Checks are blocked until wiring is complete", await page.getByRole("checkbox", { name: /Полярность и питание/ }).isDisabled());
+  check("Checks are blocked until wiring is complete", await probeSelect.isDisabled());
 
   const cameraVideo = defaultWires.find((wire) => wire.id === "camera:2");
   await chooseOption(page.getByRole("combobox", { name: "Узел для подключения проводов" }), "camera");
@@ -622,7 +683,8 @@ try {
   await chooseOption(wiringNode, "xt60");
   await chooseOption(page.getByRole("combobox", { name: "Контакт XT60: красный провод", exact: true }), "negative");
   await page.getByRole("button", { name: "Припаять красный провод к XT60", exact: true }).click();
-  check("Swapped XT60 contact is rejected", (await wiringError()).includes("Переполюсовка") && await powerLead.locator("[data-lead='positive']").getAttribute("data-soldered") === "false");
+  check("Swapped XT60 contact is accepted without a warning", await powerLead.locator("[data-lead='positive']").getAttribute("data-contact") === "negative" && await page.locator(".wiring-feedback.error").count() === 0);
+  await page.getByRole("button", { name: "Отпаять провода от XT60", exact: true }).click();
   await solderXt60Leads();
   await insulateXt60();
   check("Forgotten heat-shrink blocks the insulation", (await wiringError()).includes("Термоусадка не надета") && await powerLead.getAttribute("data-insulated") === "false");
@@ -639,7 +701,7 @@ try {
   await solderWire(defaultWires.find((wire) => wire.id === "capacitor:negative"));
   await page.getByRole("button", { name: "Изолировать выводы конденсатора", exact: true }).click();
   await solderWire(defaultWires.find((wire) => wire.id === "xt60:negative"));
-  check("Power harness waits for the XT60 heat-shrink", (await page.locator(".harness-defect").textContent())?.includes("термоусадкой"));
+  check("Power harness waits for the XT60 connector", (await page.locator(".harness-defect").textContent())?.includes("разъёму XT60"));
   await prepareXt60();
   await page.screenshot({ path: path.join(artifacts, "16-power-wiring.png"), fullPage: true });
   check("All 27 wires are manually selected and soldered", await page.locator(".wiring-panel").getAttribute("data-soldered-count") === "27");
@@ -686,7 +748,7 @@ try {
   check("Cable under the top plate is flagged", (await page.locator(".harness-defect").textContent())?.includes("под верхнюю пластину"));
   await routeHarnesses(HARNESS_IDS.filter((id) => id !== "motor.0"));
   check("All 27 wires are routed and secured", await page.locator(".wiring-panel").getAttribute("data-routed-count") === "27" && await harnessPanel.getAttribute("data-tied-count") === "8");
-  check("Complete wiring alone does not bypass the open-frame requirement", await page.getByRole("checkbox", { name: /Полярность и питание/ }).isDisabled());
+  check("Complete wiring alone does not bypass the open-frame requirement", await probeSelect.isDisabled());
   await page.screenshot({ path: path.join(artifacts, "20-free-wired.png"), fullPage: true });
 
   check("Stack layers panel is removed", await page.locator(".stack-inspection-panel").count() === 0);
@@ -783,7 +845,7 @@ try {
   await dragStackLayer("upper", [2.3, 1.5]);
   const upperPosition = await readStackLayer("upper");
   check("Upper FC moves freely across the table", Math.hypot(upperPosition[0], upperPosition[2]) > 1 && upperPosition[1] === 0 && (await readStackLayer("lower")).every((value) => value === 0));
-  check("Separated stack blocks electrical checks", await page.getByRole("checkbox", { name: /Полярность и питание/ }).isDisabled());
+  check("Separated stack blocks electrical checks", await probeSelect.isDisabled());
   check("Separated stack blocks battery", await page.getByRole("button", { name: "Подключить аккумулятор" }).isDisabled());
   await dragStackLayer("lower", [-2.2, 1.8]);
   const lowerPosition = await readStackLayer("lower");
@@ -817,17 +879,21 @@ try {
   await page.screenshot({ path: path.join(artifacts, "18-frame-closed.png"), fullPage: true });
   await dragFreePart("battery");
   check("Battery installs on the closed frame", (await page.locator(".free-parts-panel .mono-label").textContent())?.trim() === "20 / 24");
-  check("Unstrapped battery cannot be connected", await partCard.getAttribute("data-part-id") === "battery" && (await page.locator(".preflight-readiness").textContent())?.includes("ремень") && await page.getByRole("checkbox", { name: /Полярность и питание/ }).isDisabled() && await page.getByRole("button", { name: "Подключить аккумулятор" }).isDisabled());
+  check("Unstrapped battery cannot be connected", await partCard.getAttribute("data-part-id") === "battery" && (await page.locator(".preflight-readiness").textContent())?.includes("ремень") && await probeSelect.isDisabled() && await page.getByRole("button", { name: "Подключить аккумулятор" }).isDisabled());
   await strapBattery();
   await page.screenshot({ path: path.join(artifacts, "21-free-battery.png"), fullPage: true });
   await dragFreePart("propeller.0", true, false, false);
   check("Propellers require a completed power test", (await page.locator(".assembly-feedback.error").textContent())?.includes("направление вращения моторов"));
-  check("Checks unlock after complete wiring, routing and battery installation", await page.getByRole("checkbox", { name: /Полярность и питание/ }).isEnabled());
+  check("Checks unlock after complete wiring, routing and battery installation", await probeSelect.isEnabled());
 
-  check("Battery still needs both safety checks", await page.getByRole("button", { name: "Подключить аккумулятор" }).isDisabled());
-  await page.getByRole("checkbox", { name: /Полярность и питание/ }).click();
-  check("One safety check is insufficient", await page.getByRole("button", { name: "Подключить аккумулятор" }).isDisabled());
-  await page.getByRole("checkbox", { name: /КЗ и первое включение/ }).click();
+  await page.getByRole("button", { name: "Подключить аккумулятор" }).click();
+  check("Blind power-up is refused", (await page.locator(".assembly-feedback.error").textContent())?.includes("вслепую") && !(await page.locator(".free-drone-scene .scene-readout").textContent())?.includes("POWER ON"));
+  await probeRail("xt60.positive", "esc.negative");
+  check("A pair of points that settles nothing completes no check", await checkState("polarity").getAttribute("data-checked") === "false" && await checkState("continuity").getAttribute("data-checked") === "false");
+  await probeRail("xt60.positive", "esc.positive");
+  check("Polarity probe completes its check", await checkState("polarity").getAttribute("data-checked") === "true" && await checkState("continuity").getAttribute("data-checked") === "false" && await page.locator("[data-probe-reading='success']").count() === 1);
+  await probeRail("xt60.positive", "xt60.negative");
+  check("Short-circuit probe completes its check", await checkState("continuity").getAttribute("data-checked") === "true");
   const powerButton = page.getByRole("button", { name: "Подключить аккумулятор" });
   check("Battery unlocks after assembly and checks", await powerButton.isEnabled());
   await powerButton.click();
@@ -837,8 +903,7 @@ try {
   await page.screenshot({ path: path.join(artifacts, "21-free-powered.png"), fullPage: true });
   check("Power-on asks for the motor spin check", (await page.locator(".preflight-readiness").textContent())?.includes("направление вращения моторов"));
   check("Powered drone shows the VTX picture with OSD", (await page.locator(".vtx-preview").textContent())?.includes("MOTOR TEST"));
-  await page.locator("[data-motor-direction-check]").click();
-  check("Motor spin check completes the bench test", await page.locator("[data-motor-direction-check]").isDisabled() && (await page.locator(".vtx-preview").textContent())?.includes("DISARMED"));
+  await checkMotorDirections();
   await page.locator('[data-section-tab="wiring"]').click();
   await page.locator(".scheme-toggle").click();
   check("Scheme labels every soldered pad", await page.locator("[data-solder-label]").count() === Number(await page.locator(".wiring-panel").getAttribute("data-soldered-count")));
@@ -866,20 +931,23 @@ try {
   check("Power stays off during dismantling", (await page.locator(".free-drone-scene .scene-readout").textContent())?.includes("POWER OFF"));
   check("Removing a part clears only its three wires", await page.locator(".wiring-panel").getAttribute("data-soldered-count") === "24");
   check("Removing a part clears its routing", await page.locator(".wiring-panel").getAttribute("data-routed-count") === "24");
-  check("Removing a part resets polarity check", await page.getByRole("checkbox", { name: /Полярность и питание/ }).getAttribute("aria-checked") === "false");
-  check("Removing a part resets continuity check", await page.getByRole("checkbox", { name: /КЗ и первое включение/ }).getAttribute("aria-checked") === "false");
+  check("Removing a part resets polarity check", await checkState("polarity").getAttribute("data-checked") === "false");
+  check("Removing a part resets continuity check", await checkState("continuity").getAttribute("data-checked") === "false");
   check("Incomplete rebuilt drone cannot power on", await page.getByRole("button", { name: "Подключить аккумулятор" }).isDisabled());
   await dragFreePart("camera");
   await solderWires(defaultWires.filter((wire) => wire.partId === "camera"));
   check("Reinstalled part has to be laid again", await page.locator(".wiring-panel").getAttribute("data-routed-count") === "24");
   await routeHarnesses(["camera"]);
   check("Reinstalled part requires and accepts new manual wiring", await page.locator(".wiring-panel").getAttribute("data-soldered-count") === "27" && await page.locator(".wiring-panel").getAttribute("data-routed-count") === "27");
-  await page.getByRole("checkbox", { name: /Полярность и питание/ }).click();
-  await page.getByRole("checkbox", { name: /КЗ и первое включение/ }).click();
+  await page.getByRole("button", { name: "Ограничитель тока", exact: true }).click();
+  check("Current limiter is fitted", await page.getByRole("button", { name: "Ограничитель тока", exact: true }).getAttribute("aria-pressed") === "true");
   await page.getByRole("button", { name: "Подключить аккумулятор" }).click();
   check("Drone can be rebuilt and powered again", (await page.locator(".free-drone-scene .scene-readout").textContent())?.includes("POWER ON"));
-  await page.locator("[data-motor-direction-check]").click();
+  await checkMotorDirections();
   await page.getByRole("button", { name: "Отключить аккумулятор", exact: true }).click();
+  check("Limiter removal is the next step after the bench test", (await nextStep()).includes("снять ограничитель тока"));
+  await page.getByRole("button", { name: "Ограничитель тока", exact: true }).click();
+  check("Current limiter is removed before propellers", await page.getByRole("button", { name: "Ограничитель тока", exact: true }).getAttribute("aria-pressed") === "false");
   check("Propellers are listed one by one with their spin direction", (await partState("propeller.0").textContent())?.includes("CW") && (await partState("propeller.1").textContent())?.includes("CCW"));
   await dragFreePart("propeller.0", true, false, false, "propeller.1");
   check("Propeller with the wrong spin direction is rejected", (await assemblyError()).includes("перевернётся") && await partState("propeller.0").getAttribute("data-installed") === "false");
@@ -908,12 +976,22 @@ try {
   check("Next recommended step reports the finished build", (await nextStep()).includes("сборка завершена") && await page.locator(".assembly-part-group.complete").count() === 6);
   const summary = page.getByRole("alertdialog");
   check("Finished build opens the summary with the mistake journal", await summary.isVisible() && (await summary.textContent())?.includes("Тренировка"));
-  await page.screenshot({ path: path.join(artifacts, "22-free-summary.png"), fullPage: true });
   const summaryClose = summary.getByRole("button", { name: "Вернуться к дрону", exact: true });
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Вернуться к дрону");
   check("Summary starts with focus on return action", await summaryClose.evaluate((element) => element === document.activeElement));
+  await summary.locator(".summary-journal > summary").click();
+  check("Summary explains the chronology and remedy of each mistake", await summary.locator(".summary-journal li").count() > 0 && (await summary.locator(".summary-journal li").first().textContent())?.includes("Исправление:"));
+  await summary.locator(".summary-journal > summary").click();
+  await page.screenshot({ path: path.join(artifacts, "22-free-summary.png"), fullPage: true });
   await page.keyboard.press("Escape");
   await summary.waitFor({ state: "hidden" });
   check("Summary closes with Escape and stays dismissed", await summary.count() === 0);
+  const reopenSummary = page.getByRole("button", { name: "Показать итог сборки", exact: true });
+  check("Dismissed summary can be reopened", await reopenSummary.isVisible());
+  await reopenSummary.click();
+  check("Summary reopens with the same result", await summary.isVisible() && (await summary.textContent())?.includes("Дрон собран"));
+  await page.keyboard.press("Escape");
+  await summary.waitFor({ state: "hidden" });
   await page.getByRole("checkbox", { name: /^Зона запуска/ }).click();
   check("Cancelling one flight check revokes readiness", await page.locator(".preflight-panel").getAttribute("data-flight-ready") === "false" && await page.locator(".preflight-panel").getAttribute("data-flight-check-count") === "3");
   await page.getByRole("checkbox", { name: /^Зона запуска/ }).click();
@@ -932,6 +1010,20 @@ try {
       await page.screenshot({ path: path.join(artifacts, "22-free-close.png"), fullPage: true });
     }
   }
+  const cameraDistance = () => page.evaluate(() => {
+    const state = JSON.parse(window.render_scene_to_text());
+    const [x, y, z] = state.camera.position;
+    return Math.hypot(x, y - 0.65, z - 0.45);
+  });
+  await freeCanvas.hover();
+  await page.mouse.wheel(0, 12000);
+  await page.waitForTimeout(350);
+  check("Free camera zoom-out limit keeps the scene in view", await cameraDistance() <= 26.01);
+  await page.mouse.wheel(0, -12000);
+  await page.waitForTimeout(350);
+  check("Free camera zoom-in limit prevents crossing the target", await cameraDistance() >= 4.99);
+  await freeCameras.getByRole("radio", { name: "Сверху", exact: true }).click();
+  await freeCameras.getByRole("radio", { name: "Общий вид", exact: true }).click();
   await page.getByRole("button", { name: "Комплектация", exact: true }).click();
   check("Leaving a built drone for setup asks first", await page.getByRole("alertdialog").isVisible());
   await page.getByRole("alertdialog").getByRole("button", { name: "Сбросить и выбрать оборудование", exact: true }).click();
@@ -942,7 +1034,7 @@ try {
   await page.locator(".free-drone-scene .scene-poster.ready").waitFor();
   check("Stack change works through equipment setup", (await page.locator(".free-heading-actions").textContent())?.includes("Velox F7 SE"));
   check("Stack change safely disconnects battery", (await page.locator(".free-drone-scene .scene-readout").textContent())?.includes("POWER OFF"));
-  check("Stack change clears safety checks", await page.getByRole("checkbox", { name: /Полярность и питание/ }).getAttribute("aria-checked") === "false");
+  check("Stack change clears safety checks", await checkState("polarity").getAttribute("data-checked") === "false");
   check("Stack change requires wiring the new pinout again", await page.locator(".wiring-panel").getAttribute("data-soldered-count") === "0");
   await page.getByRole("button", { name: "Комплектация", exact: true }).click();
   check("Global reset returns to equipment setup", await page.getByRole("heading", { name: "Соберите комплект оборудования" }).isVisible());
@@ -1031,13 +1123,12 @@ try {
     const bounds = canvas.getBoundingClientRect();
     return bounds.top >= 0 && bounds.bottom <= window.innerHeight && bounds.height >= 250;
   }));
-  await page.getByRole("checkbox", { name: /Полярность и питание/ }).click();
-  await page.getByRole("checkbox", { name: /КЗ и первое включение/ }).click();
+  await runSafetyChecks();
   await page.getByRole("button", { name: "Подключить аккумулятор" }).click();
   check("Complete touch build powers on without propellers", (await page.locator(".free-drone-scene .scene-readout").textContent())?.includes("POWER ON"));
   check("No powered horizontal overflow", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await page.screenshot({ path: path.join(artifacts, "24-free-touch-powered.png"), fullPage: true });
-  await page.locator("[data-motor-direction-check]").click();
+  await checkMotorDirections("phases");
   await page.getByRole("button", { name: "Отключить аккумулятор", exact: true }).click();
   for (const id of ["propeller.0", "propeller.1", "propeller.2", "propeller.3"]) await installPropeller(id, touchDragPart);
   check("Touch build flight readiness requires the checklist", await page.locator(".preflight-panel").getAttribute("data-flight-ready") === "false" && await page.locator(".preflight-panel").getAttribute("data-flight-check-count") === "0" && (await page.locator(".free-parts-panel .mono-label").textContent())?.trim() === "24 / 24");
@@ -1048,6 +1139,7 @@ try {
   check("No flight-ready horizontal overflow", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   const touchSummary = page.getByRole("alertdialog");
   check("Summary fits the screen after the touch build", await touchSummary.isVisible() && await touchSummary.evaluate((element) => element.getBoundingClientRect().width <= window.innerWidth));
+  check("Summary compares the previous completed attempt", await touchSummary.locator(".summary-comparison").isVisible() && (await touchSummary.locator(".summary-comparison").textContent())?.includes("Сравнение с предыдущей сборкой"));
   await page.screenshot({ path: path.join(artifacts, "24-free-touch-summary.png"), fullPage: true });
   await touchSummary.getByRole("button", { name: "Вернуться к дрону", exact: true }).click();
   await page.screenshot({ path: path.join(artifacts, "24-free-touch-flight-ready.png"), fullPage: true });
@@ -1085,6 +1177,10 @@ try {
   await quizPanel.getByRole("radio", { name: "MOSFET", exact: true }).click();
   check("Quiz wrong feedback", (await quizPanel.locator(".quiz-feedback").textContent())?.includes("правильный ответ: Гироскоп"));
   check("Soldering lesson stays hidden after quiz", await page.getByRole("button", { name: "Урок пайки", exact: true }).count() === 0);
+  await page.locator(".stack-option").filter({ hasText: "Holybro" }).click();
+  check("Quiz can study another stack", (await page.locator(".quiz-workspace-heading").textContent())?.includes("Holybro Kakute H7 V2"));
+  await page.getByRole("button", { name: "Свободная сборка", exact: true }).click();
+  check("Quiz stack selection leaves the assembly stack and result intact", (await page.locator(".free-heading-actions").textContent())?.includes("SpeedyBee") && await page.locator(".preflight-panel").getAttribute("data-flight-ready") === "true");
 
   const performance = await page.evaluate(async () => {
     const resources = performance.getEntriesByType("resource");
@@ -1114,6 +1210,9 @@ try {
   const result = { checks, consoleErrors, failedResponses, performance };
   await writeFile(path.join(artifacts, "result.json"), JSON.stringify(result, null, 2), "utf8");
   console.log(JSON.stringify(result, null, 2));
+} catch (error) {
+  console.error("Verification diagnostics", JSON.stringify({ consoleErrors, failedResponses }, null, 2));
+  throw error;
 } finally {
   if (browser) await browser.close();
   server.kill();

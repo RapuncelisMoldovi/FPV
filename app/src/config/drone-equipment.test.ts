@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getPowerCompatibilityReason } from "../../../features/free-assembly/compatibility.js";
-import { createDefaultEquipment, EQUIPMENT_GROUPS, getPowerSpecs } from "./drone-equipment";
+import { createDefaultEquipment, EQUIPMENT_GROUPS, getEquipmentCompatibilityReason, getPowerSpecs } from "./drone-equipment";
+import { FLIGHT_STACKS } from "./flight-stacks";
 
 const optionsOf = (id: string) => EQUIPMENT_GROUPS.find((group) => group.id === id)!.options;
 
@@ -26,5 +27,18 @@ describe("equipment compatibility", () => {
   it("refuses 6S on the 2400KV motors", () => {
     const selection = { ...createDefaultEquipment(), motors: "emax-eco-2207-2400", battery: "tattu-rline-1300" };
     expect(getPowerCompatibilityReason(getPowerSpecs(selection))?.type).toBe("power-safety");
+  });
+
+  it("checks every VTX and stack protocol pair", () => {
+    for (const vtx of optionsOf("vtx")) expect(vtx.vtxProtocol, vtx.id).toBeDefined();
+    const verdicts = FLIGHT_STACKS.flatMap((stack) => optionsOf("vtx").map((vtx) => {
+      const selection = { ...createDefaultEquipment(), vtx: vtx.id };
+      return getEquipmentCompatibilityReason(selection, stack.model, stack.vtxProtocol) === null;
+    }));
+    expect(verdicts).toContain(true);
+    expect(verdicts).toContain(false);
+    for (const stack of FLIGHT_STACKS.filter((item) => item.vtxProtocol === "tramp")) {
+      expect(getEquipmentCompatibilityReason(createDefaultEquipment(), stack.model, stack.vtxProtocol)?.type).toBe("pad");
+    }
   });
 });

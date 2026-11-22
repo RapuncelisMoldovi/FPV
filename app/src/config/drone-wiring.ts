@@ -116,6 +116,9 @@ export function getDroneTargetLabel(target: DroneConnectionTarget): string {
   return `${target.label} · ${EDGE_LABELS[target.edge]}${sameLabelCount && occurrence > 0 ? ` · контакт ${occurrence + 1}` : ""}`;
 }
 
+/** Insulation of the three phase wires; the motor model draws its leads in the same colours. */
+export const MOTOR_PHASE_COLORS = ["#343b37", "#454c47", "#292f2c"] as const;
+
 export function getDroneWireDefinitions(config: FlightStackDefinition): DroneWireDefinition[] {
   const motorWires = Array.from({ length: 4 }, (_, motorIndex) =>
     Array.from({ length: 3 }, (_, phaseIndex): DroneWireDefinition => ({
@@ -123,7 +126,7 @@ export function getDroneWireDefinitions(config: FlightStackDefinition): DroneWir
       partId: "motors",
       signal: `M${motorIndex + 1} · фаза ${String.fromCharCode(65 + phaseIndex)}`,
       label: `Мотор ${motorIndex + 1}, провод ${phaseIndex + 1}`,
-      color: ["#343b37", "#454c47", "#292f2c"][phaseIndex]!,
+      color: MOTOR_PHASE_COLORS[phaseIndex]!,
       purpose: "Одна из трёх фаз бесщёточного мотора. Полярности нет; порядок фаз влияет на направление вращения.",
       target: { board: "esc", kind: "motor", motorIndex, phaseIndex },
       motorIndex,

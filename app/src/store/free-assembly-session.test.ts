@@ -9,16 +9,17 @@ import { parseSession, serializeSession, SESSION_VERSION, type FreeAssemblySessi
 function createSession(): FreeAssemblySession {
   const assembly = setDronePartInstalled(createFreeAssemblyState(), "frame.bottom", true);
   return {
-    assembly: { ...assembly, solderedWires: { ...assembly.solderedWires, "camera:0": true }, poweredOn: true },
+    assembly: { ...assembly, solderedWires: { ...assembly.solderedWires, "camera:0": true }, poweredOn: true, testingMotorId: "motor.2" },
     stackLayers: { upper: [0, 1.6, 0], lower: [0, 0, 0] },
     equipment: createDefaultEquipment(),
     stackId: "tmotor-f7-se",
     activeSection: "wiring",
     configuring: false,
     mode: "exam",
-    mistakes: [{ type: "order", subject: "Верхняя пластина", atMs: 1200 }],
+    mistakes: [{ type: "order", subject: "Верхняя пластина", atMs: 1200, problem: "Рама закрыта рано.", consequence: "Стек недоступен.", fix: "Сначала завершите монтаж." }],
     timer: { elapsedMs: 5000, runningSince: 1000, started: true, finished: false },
     summaryDismissed: false,
+    lastAttempt: null,
   };
 }
 
@@ -37,7 +38,13 @@ describe("free assembly session", () => {
   it("restores the mode and the mistake journal", () => {
     const restored = parseSession(serializeSession(createSession()));
     expect(restored?.mode).toBe("exam");
-    expect(restored?.mistakes).toEqual([{ type: "order", subject: "Верхняя пластина", atMs: 1200 }]);
+    expect(restored?.mistakes).toEqual(createSession().mistakes);
+  });
+
+  it("restores the previous completed attempt", () => {
+    const session = createSession();
+    session.lastAttempt = { finishedAt: 4000, elapsedMs: 5000, mode: "training", mistakes: session.mistakes };
+    expect(parseSession(serializeSession(session))?.lastAttempt).toEqual(session.lastAttempt);
   });
 
   it("does not count the time the page was closed", () => {
@@ -46,8 +53,11 @@ describe("free assembly session", () => {
     expect(restored?.timer).toEqual({ elapsedMs: 7000, runningSince: 60_000, started: true, finished: false });
   });
 
-  it("always restores the drone switched off", () => {
-    expect(parseSession(serializeSession(createSession()))?.assembly.poweredOn).toBe(false);
+  it("always restores the drone switched off and stops the active motor", () => {
+    const assembly = parseSession(serializeSession(createSession()))?.assembly;
+    expect(assembly?.poweredOn).toBe(false);
+    expect(assembly?.testingMotorId).toBeNull();
+    expect(assembly?.motorDirections["motor.2"]).toBe("cw");
   });
 
   it("discards a save of another version", () => {

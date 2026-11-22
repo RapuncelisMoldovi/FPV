@@ -67,12 +67,26 @@ export interface MistakeEntry {
   subject: string;
   /** Assembly time at which it happened. */
   atMs: number;
+  problem: string;
+  consequence: string;
+  fix: string;
 }
 
 /** Adds a refused action to the journal; reasons that are not mistakes leave it unchanged. */
 export function recordMistake(journal: readonly MistakeEntry[], reason: BlockReason, subject: string, atMs: number): MistakeEntry[] {
   if (!reason.type) return [...journal];
-  return [...journal, { type: reason.type, subject, atMs }];
+  return [...journal, { type: reason.type, subject, atMs, problem: reason.problem, consequence: reason.consequence, fix: reason.fix }];
+}
+
+export interface AssemblyAttempt {
+  finishedAt: number;
+  elapsedMs: number;
+  mode: AssemblyMode;
+  mistakes: MistakeEntry[];
+}
+
+export function createAssemblyAttempt(input: { timer: AssemblyTimer; mode: AssemblyMode; mistakes: MistakeEntry[] }, finishedAt = Date.now()): AssemblyAttempt {
+  return { finishedAt, elapsedMs: input.timer.elapsedMs, mode: input.mode, mistakes: input.mistakes };
 }
 
 export function countMistakesByType(journal: readonly MistakeEntry[]): Record<MistakeType, number> {

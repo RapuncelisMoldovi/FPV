@@ -1,9 +1,23 @@
 import { create } from "zustand";
 import {
   applyPartOperation,
+  applyProbe,
   choosePartOption,
-  completeDroneCheck,
   confirmMotorDirection,
+  createMotorDirectionChecks,
+  getCurrentLimiterBlockReason,
+  getMotorDirectionConfirmationBlockReason,
+  getMotorTestBlockReason,
+  getWrongMotorDirectionReason,
+  getPowerOnOutcome,
+  getProbeBlockReason,
+  describeProbeReading,
+  readProbe,
+  setCurrentLimiter,
+  reverseMotorDirectionInEsc,
+  startMotorTest,
+  stopMotorTest,
+  swapMotorPhaseWires,
   createFlightChecks,
   createFreeAssemblyState,
   createWiringState,
@@ -45,7 +59,6 @@ import {
   toggleDroneFlightCheck,
   toggleDronePower,
   type DronePartId,
-  type DroneSafetyCheck,
   type FlightCheckId,
   type FreeAssemblyState,
   type HarnessId,
@@ -53,6 +66,8 @@ import {
   type PartOperationContext,
   type PartOperationKind,
   type Polarity,
+  type ProbePoint,
+  type SpinDirection,
 } from "../../../features/free-assembly/free-assembly.js";
 import {
   droneTargetsEqual,
@@ -62,16 +77,16 @@ import {
   type SolderablePartId,
 } from "../config/drone-wiring";
 import { getFlightStack, type Point3 } from "../config/flight-stacks";
-import { getPowerCompatibilityReason } from "../../../features/free-assembly/compatibility.js";
 import {
   createDefaultEquipment,
+  getEquipmentCompatibilityReason,
   getEquipmentOption,
-  getPowerSpecs,
   type EquipmentCategoryId,
   type EquipmentSelection,
 } from "../config/drone-equipment";
 import { popHistory, pushHistory } from "../../../features/free-assembly/history.js";
 import {
+  createAssemblyAttempt,
   createAssemblyTimer,
   describeBlockReason,
   finishAssemblyTimer,
@@ -81,6 +96,7 @@ import {
   resumeAssemblyTimer,
   startAssemblyTimer,
   type AssemblyMode,
+  type AssemblyAttempt,
   type AssemblyTimer,
   type BlockReason,
   type MistakeEntry,
@@ -166,6 +182,8 @@ interface FreeAssemblyStore {
   pendingTarget: DroneConnectionTarget | null;
   wiringFeedback: WiringFeedback | null;
   assemblyFeedback: WiringFeedback | null;
+  /** Last multimeter reading with the assembly it was taken on; a reading of another assembly is out of date. */
+  probeFeedback: (WiringFeedback & { assembly: FreeAssemblyState }) | null;
   /** Part whose context card is open in the scene. */
   activePartId: DronePartId | null;
   selectPart: (id: DronePartId | null) => void;
@@ -211,10 +229,16 @@ interface FreeAssemblyStore {
   insulateXt60: () => void;
   desolderXt60: () => void;
   insulateCapacitor: () => void;
-  completeCheck: (check: DroneSafetyCheck) => void;
+  /** Puts the multimeter probes on two points of the power rail. */
+  probe: (a: ProbePoint, b: ProbePoint) => void;
+  toggleCurrentLimiter: () => void;
   toggleFlightCheck: (check: FlightCheckId) => void;
   togglePower: () => void;
-  confirmMotorDirection: () => void;
+  startMotorTest: (id: MotorPartId) => void;
+  stopMotorTest: () => void;
+  confirmMotorDirection: (id: MotorPartId, observed: SpinDirection) => void;
+  reverseMotorDirectionInEsc: (id: MotorPartId) => void;
+  swapMotorPhaseWires: (id: MotorPartId) => void;
   setStackLayerPosition: (layer: StackLayer, value: Point3) => void;
   separateStackLayers: () => void;
   dockStackLayers: () => void;
@@ -241,7 +265,9 @@ interface FreeAssemblyStore {
   pauseTimer: () => void;
   resumeTimer: () => void;
   summaryDismissed: boolean;
+  lastAttempt: AssemblyAttempt | null;
   dismissSummary: () => void;
+  reopenSummary: () => void;
 }
 
 const savedSession = loadSession();
@@ -253,11 +279,16 @@ function takeSnapshot(state: Pick<FreeAssemblyStore, "assembly" | "stackLayers">
 
 /** The clock starts with the first change to the drone and stops once it is ready to fly. */
 function advanceTimer(timer: AssemblyTimer, assembly: FreeAssemblyState, now: number): AssemblyTimer {
-  if (timer.finished) return timer;
-  return isDroneFlightReady(assembly) ? finishAssemblyTimer(timer, now) : startAssemblyTimer(timer, now);
+  if (isDroneFlightReady(assembly)) return finishAssemblyTimer(timer, now);
+  if (timer.finished) return resumeAssemblyTimer({ ...timer, finished: false }, now);
+  return startAssemblyTimer(timer, now);
 }
 
 const NEW_BUILD_JOURNAL = { mistakes: [], lastRefusal: null, timer: createAssemblyTimer(), summaryDismissed: false } satisfies Partial<FreeAssemblyStore>;
+
+function previousAttempt(state: Pick<FreeAssemblyStore, "timer" | "mode" | "mistakes" | "lastAttempt">): AssemblyAttempt | null {
+  return state.timer.finished ? createAssemblyAttempt(state) : state.lastAttempt;
+}
 
 export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) => {
   /** Records the previous drone as an undo step whenever an action changes it, and keeps the build clock going. */
@@ -311,6 +342,7 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) =>
     lastRefusal: null,
     timer: savedSession?.timer ?? createAssemblyTimer(),
     summaryDismissed: savedSession?.summaryDismissed ?? false,
+    lastAttempt: savedSession?.lastAttempt ?? null,
     setMode: (mode) => {
       const state = get();
       if (state.configuring && state.mode !== mode) set({ mode });
@@ -324,6 +356,7 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) =>
       if (timer !== get().timer) rawSet({ timer });
     },
     dismissSummary: () => set({ summaryDismissed: true }),
+    reopenSummary: () => set({ summaryDismissed: false }),
     history: [],
     historyGroup: null,
     selectedWireId: null,
@@ -331,6 +364,7 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) =>
     pendingTarget: null,
     wiringFeedback: null,
     assemblyFeedback: null,
+    probeFeedback: null,
     activePartId: null,
     activeHarnessId: null,
     harnessFeedback: null,
@@ -342,7 +376,7 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) =>
     partRejection: null,
     dismissAssemblyFeedback: () => { if (get().assemblyFeedback) set({ assemblyFeedback: null }); },
     activeSection: savedSession?.activeSection ?? "parts",
-    setActiveSection: (section) => set({ activeSection: section }),
+    setActiveSection: (section) => set({ activeSection: section, assembly: stopMotorTest(get().assembly) }),
     hoveredPartId: null,
     hoverPart: (id) => { if (get().hoveredPartId !== id) set({ hoveredPartId: id }); },
     showRecommendedStep: () => {
@@ -411,6 +445,7 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) =>
     },
     startAssembly: () => set({
       ...NEW_BUILD_JOURNAL,
+      lastAttempt: previousAttempt(get()),
       assembly: createFreeAssemblyState(),
       stackLayers: DOCKED_LAYERS,
       history: [],
@@ -539,7 +574,7 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) =>
         refuseWiring(getXt60LeadBlockReason(state.assembly, lead, contact), "Разъём XT60", "Этот провод уже припаян к разъёму.");
         return;
       }
-      set({ assembly, wiringFeedback: { type: "success", text: `${XT60_LEAD_LABELS[lead]} провод припаян к контакту «${XT60_CONTACT_LABELS[lead]}» разъёма XT60.` } });
+      set({ assembly, wiringFeedback: { type: "success", text: `${XT60_LEAD_LABELS[lead]} провод припаян к контакту «${XT60_CONTACT_LABELS[contact]}» разъёма XT60.` } });
     },
     insulateXt60: () => {
       const state = get();
@@ -621,9 +656,52 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) =>
         hoveredPartId: solderFocus ? null : state.hoveredPartId,
       });
     },
-    completeCheck: (check) => {
-      if (!areStackLayersDocked(get().stackLayers)) return;
-      set({ assembly: completeDroneCheck(get().assembly, check) });
+    probe: (a, b) => {
+      const state = get();
+      if (!areStackLayersDocked(state.stackLayers)) return;
+      const blocked = getProbeBlockReason(state.assembly);
+      if (blocked) {
+        if (!blocked.type) {
+          set({ probeFeedback: { type: "error", text: describeBlockReason(blocked, state.mode), assembly: state.assembly } });
+          return;
+        }
+        const { text, journal } = refuse(blocked, "Мультиметр");
+        set({ ...journal, probeFeedback: { type: "error", text, assembly: state.assembly } });
+        return;
+      }
+      const reading = readProbe(state.assembly, a, b);
+      if (!reading) {
+        set({ probeFeedback: { type: "error", text: "Поставьте щупы на две разные точки.", assembly: state.assembly } });
+        return;
+      }
+      if (reading.fault) {
+        const { text, journal } = refuse(reading.fault, "Силовая цепь");
+        set({ ...journal, probeFeedback: { type: "error", text, assembly: state.assembly } });
+        return;
+      }
+      const assembly = applyProbe(state.assembly, a, b);
+      const heard = describeProbeReading(a, b, reading.beep);
+      // An exam reports only what the meter does; reading it is the skill being tested.
+      const meaning = state.mode === "exam"
+        ? ""
+        : reading.check === "polarity"
+          ? " Плюс разъёма приходит на плюс платы: полярность верная."
+          : reading.check === "continuity"
+            ? " Между плюсом и минусом питания замыкания нет."
+            : " Так и должно быть, но эта пара точек не закрывает ни одну из двух проверок.";
+      set({ assembly, probeFeedback: { type: "success", text: `${heard}${meaning}`, assembly } });
+    },
+    toggleCurrentLimiter: () => {
+      const state = get();
+      const assembly = setCurrentLimiter(state.assembly, !state.assembly.limiterFitted);
+      if (assembly !== state.assembly) {
+        set({ assembly });
+        return;
+      }
+      const reason = getCurrentLimiterBlockReason(state.assembly);
+      if (!reason) return;
+      const { text, journal } = refuse(reason, "Ограничитель тока");
+      set({ ...journal, assemblyFeedback: { type: "error", text } });
     },
     toggleFlightCheck: (check) => {
       if (!areStackLayersDocked(get().stackLayers)) return;
@@ -632,15 +710,72 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) =>
     togglePower: () => {
       const state = get();
       if (!areStackLayersDocked(state.stackLayers)) return;
-      const compatibilityReason = state.assembly.poweredOn ? null : getPowerCompatibilityReason(getPowerSpecs(state.equipment));
+      const stack = getFlightStack(useStackStore.getState().selectedStackId);
+      const compatibilityReason = state.assembly.poweredOn ? null : getEquipmentCompatibilityReason(state.equipment, stack.model, stack.vtxProtocol);
       if (compatibilityReason) {
         const { text, journal } = refuse(compatibilityReason, DRONE_PART_LABELS.battery);
         set({ ...journal, assemblyFeedback: { type: "error", text } });
         return;
       }
-      set({ assembly: toggleDronePower(state.assembly) });
+      if (state.assembly.poweredOn) {
+        set({ assembly: toggleDronePower(state.assembly) });
+        return;
+      }
+      const outcome = getPowerOnOutcome(state.assembly);
+      if (outcome.kind === "on") {
+        set({ assembly: toggleDronePower(state.assembly) });
+        return;
+      }
+      if (!outcome.reason) return;
+      const { text, journal } = refuse(outcome.reason, DRONE_PART_LABELS.battery);
+      set({ ...journal, assemblyFeedback: { type: "error", text } });
     },
-    confirmMotorDirection: () => set({ assembly: confirmMotorDirection(get().assembly) }),
+    startMotorTest: (id) => {
+      const state = get();
+      const assembly = startMotorTest(state.assembly, id);
+      if (assembly !== state.assembly) {
+        set({ assembly, assemblyFeedback: null });
+        return;
+      }
+      const reason = getMotorTestBlockReason(state.assembly);
+      if (!reason) return;
+      const { text, journal } = refuse(reason, DRONE_PART_LABELS[id]);
+      set({ ...journal, assemblyFeedback: { type: "error", text } });
+    },
+    stopMotorTest: () => set({ assembly: stopMotorTest(get().assembly) }),
+    confirmMotorDirection: (id, observed) => {
+      const state = get();
+      const reason = getMotorDirectionConfirmationBlockReason(state.assembly, id, observed);
+      if (reason) {
+        const { text, journal } = refuse(reason, DRONE_PART_LABELS[id]);
+        set({ ...journal, assemblyFeedback: { type: "error", text } });
+        return;
+      }
+      const assembly = confirmMotorDirection(state.assembly, id, observed);
+      const wrongDirection = getWrongMotorDirectionReason(assembly, id);
+      if (wrongDirection) {
+        const { text, journal } = refuse(wrongDirection, DRONE_PART_LABELS[id]);
+        set({ ...journal, assembly, assemblyFeedback: { type: "error", text } });
+        return;
+      }
+      set({
+        assembly,
+        assemblyFeedback: {
+          type: "success",
+          text: assembly.powerTested ? "Направление всех моторов проверено. Отключите аккумулятор перед следующим шагом." : `${DRONE_PART_LABELS[id]}: направление подтверждено.`,
+        },
+      });
+    },
+    reverseMotorDirectionInEsc: (id) => {
+      const assembly = reverseMotorDirectionInEsc(get().assembly, id);
+      if (assembly === get().assembly) return;
+      set({ assembly, assemblyFeedback: { type: "success", text: `${DRONE_PART_LABELS[id]}: направление изменено в настройках ESC. Запустите мотор и проверьте его снова.` } });
+    },
+    swapMotorPhaseWires: (id) => {
+      const assembly = swapMotorPhaseWires(get().assembly, id);
+      if (assembly === get().assembly) return;
+      set({ assembly, assemblyFeedback: { type: "success", text: `${DRONE_PART_LABELS[id]}: два фазных провода переставлены. Повторите прозвонку и проверку всех моторов.` } });
+    },
     setStackLayerPosition: (layer, value) => {
       const state = get();
       if (refuseStackMove()) return;
@@ -648,7 +783,7 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) =>
       if (current.every((coordinate, index) => coordinate === value[index])) return;
       set({
         stackLayers: { ...state.stackLayers, [layer]: value },
-        assembly: { ...state.assembly, flightChecks: createFlightChecks(), polarityChecked: false, continuityChecked: false, powerTested: false, poweredOn: false },
+        assembly: { ...state.assembly, flightChecks: createFlightChecks(), polarityChecked: false, continuityChecked: false, powerTested: false, motorDirectionChecks: createMotorDirectionChecks(), testingMotorId: null, poweredOn: false },
       });
     },
     separateStackLayers: () => {
@@ -656,18 +791,19 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) =>
       if (refuseStackMove()) return;
       set({
         stackLayers: { upper: [0, 1.6, 0], lower: [0, 0, 0] },
-        assembly: { ...state.assembly, flightChecks: createFlightChecks(), polarityChecked: false, continuityChecked: false, powerTested: false, poweredOn: false },
+        assembly: { ...state.assembly, flightChecks: createFlightChecks(), polarityChecked: false, continuityChecked: false, powerTested: false, motorDirectionChecks: createMotorDirectionChecks(), testingMotorId: null, poweredOn: false },
       });
     },
     dockStackLayers: () => {
       if (areStackLayersDocked(get().stackLayers)) return;
       set({
         stackLayers: DOCKED_LAYERS,
-        assembly: { ...get().assembly, flightChecks: createFlightChecks(), polarityChecked: false, continuityChecked: false, powerTested: false, poweredOn: false },
+        assembly: { ...get().assembly, flightChecks: createFlightChecks(), polarityChecked: false, continuityChecked: false, powerTested: false, motorDirectionChecks: createMotorDirectionChecks(), testingMotorId: null, poweredOn: false },
       });
     },
     reset: () => set({
       ...NEW_BUILD_JOURNAL,
+      lastAttempt: previousAttempt(get()),
       assembly: createFreeAssemblyState(),
       stackLayers: DOCKED_LAYERS,
       history: [],
@@ -695,6 +831,8 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) =>
         polarityChecked: false,
         continuityChecked: false,
         powerTested: false,
+        motorDirectionChecks: createMotorDirectionChecks(),
+        testingMotorId: null,
         poweredOn: false,
       },
       selectedWireId: null,
@@ -702,7 +840,7 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) =>
       wiringFeedback: null,
     }),
     resetElectricalState: () => set({
-      assembly: { ...get().assembly, flightChecks: createFlightChecks(), polarityChecked: false, continuityChecked: false, powerTested: false, poweredOn: false },
+      assembly: { ...get().assembly, flightChecks: createFlightChecks(), polarityChecked: false, continuityChecked: false, powerTested: false, motorDirectionChecks: createMotorDirectionChecks(), testingMotorId: null, poweredOn: false },
     }),
     beginHistoryGroup: () => {
       const state = get();
@@ -723,7 +861,7 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) =>
       const { assembly, stackLayers } = popped.entry;
       set({
         history: popped.history,
-        assembly: { ...assembly, poweredOn: false },
+        assembly: { ...assembly, poweredOn: false, testingMotorId: null },
         stackLayers,
         selectedWireId: null,
         pendingTarget: null,
@@ -745,6 +883,8 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) =>
           polarityChecked: false,
           continuityChecked: false,
           powerTested: false,
+          motorDirectionChecks: createMotorDirectionChecks(),
+          testingMotorId: null,
           poweredOn: false,
         },
         stackLayers: DOCKED_LAYERS,
@@ -775,6 +915,7 @@ function persistSession() {
     mistakes: state.mistakes,
     timer: state.timer,
     summaryDismissed: state.summaryDismissed,
+    lastAttempt: state.lastAttempt,
   });
 }
 
@@ -791,6 +932,7 @@ useFreeAssemblyStore.subscribe((state, previous) => {
     || state.mistakes !== previous.mistakes
     || state.timer !== previous.timer
     || state.summaryDismissed !== previous.summaryDismissed
+    || state.lastAttempt !== previous.lastAttempt
   ) persistSession();
 });
 useStackStore.subscribe(persistSession);
@@ -799,7 +941,9 @@ useStackStore.subscribe(persistSession);
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
     const store = useFreeAssemblyStore.getState();
-    if (document.visibilityState === "hidden") store.pauseTimer();
-    else store.resumeTimer();
+    if (document.visibilityState === "hidden") {
+      store.stopMotorTest();
+      store.pauseTimer();
+    } else store.resumeTimer();
   });
 }

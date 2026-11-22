@@ -1,3 +1,5 @@
+import type { VtxProtocol } from "../../../features/free-assembly/compatibility.js";
+
 export type StackId = "speedybee-f405-v4" | "tmotor-f7-se" | "geprc-taker-f405" | "holybro-kakute-h7";
 export type BoardEdge = "top" | "right" | "bottom" | "left";
 export type Point3 = [number, number, number];
@@ -30,6 +32,7 @@ export interface FlightStackDefinition {
   gyro: string;
   current: string;
   voltage: string;
+  vtxProtocol: VtxProtocol;
   blackbox: string;
   dimensions: string;
   sourceUrl: string;
@@ -61,6 +64,7 @@ export const FLIGHT_STACKS: FlightStackDefinition[] = [
     gyro: "ICM42688P",
     current: "55A × 4",
     voltage: "3–6S",
+    vtxProtocol: "smartaudio",
     blackbox: "microSD",
     dimensions: "41.6 × 39.4 mm",
     sourceUrl: "https://www.speedybee.com/speedybee-f405-v4-bls-55a-30x30-fc-esc-stack/",
@@ -113,6 +117,7 @@ export const FLIGHT_STACKS: FlightStackDefinition[] = [
     gyro: "ICM42688P",
     current: "50A × 4",
     voltage: "3–6S",
+    vtxProtocol: "tramp",
     blackbox: "128 MB",
     dimensions: "37.5 × 40 mm",
     sourceUrl: "https://store.tmotor.com/goods-1346-Velox+SE+Stack+F7+SEV50A+3-6S+4in1+ESC+30x30.html",
@@ -165,6 +170,7 @@ export const FLIGHT_STACKS: FlightStackDefinition[] = [
     gyro: "ICM42688P",
     current: "50A × 4",
     voltage: "3–6S",
+    vtxProtocol: "tramp",
     blackbox: "16 MB",
     dimensions: "36.8 × 36.8 mm",
     sourceUrl: "https://geprc.com/product/geprc-taker-f405-bls-50a-stack/",
@@ -219,6 +225,7 @@ export const FLIGHT_STACKS: FlightStackDefinition[] = [
     gyro: "BMI270",
     current: "65A × 4",
     voltage: "4–6S",
+    vtxProtocol: "smartaudio",
     blackbox: "128 MB",
     dimensions: "35 × 35 mm",
     sourceUrl: "https://docs.holybro.com/autopilot/kakute-h7-v1-v2-mini/kakute-h7-v2/wiring-diagram",

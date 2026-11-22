@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import { CircuitBoard, ListChecks, Wrench } from "./components/icons";
 import { FreeAssembly } from "./components/FreeAssembly";
 import { WorkspaceLoading } from "./components/WorkspaceLoading";
+import { useFreeAssemblyStore } from "./store/free-assembly-store";
 import { useWorkspaceStore } from "./store/workspace-store";
 import "./App.css";
 
@@ -15,6 +16,11 @@ const QuizWorkspace = lazy(() => import("./components/QuizWorkspace").then((modu
 export default function App() {
   const workspace = useWorkspaceStore((state) => state.workspace);
   const showWorkspace = useWorkspaceStore((state) => state.showWorkspace);
+  const stopMotorTest = useFreeAssemblyStore((state) => state.stopMotorTest);
+  const openWorkspace = (next: "free" | "quiz") => {
+    stopMotorTest();
+    showWorkspace(next);
+  };
 
   return (
     <div className="app-shell">
@@ -33,7 +39,7 @@ export default function App() {
               type="button"
               className="app-nav-link"
               aria-current={workspace === id ? "page" : undefined}
-              onClick={() => showWorkspace(id)}
+              onClick={() => openWorkspace(id)}
             >
               <Icon size={18} />
               <span>{label}</span>

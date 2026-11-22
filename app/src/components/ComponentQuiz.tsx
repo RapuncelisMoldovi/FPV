@@ -4,12 +4,14 @@ import { Button } from "@ui-sdk/react/button";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { MISTAKE_LABELS, MISTAKE_TYPES } from "../../../features/free-assembly/mistakes.js";
 import { filterQuizByTopics, getComponentQuiz } from "../config/component-quiz";
+import type { StackId } from "../config/flight-stacks";
 import { useFreeAssemblyStore } from "../store/free-assembly-store";
 import { useStackStore } from "../store/stack-store";
 import { useWorkspaceStore } from "../store/workspace-store";
 
-export function ComponentQuiz() {
-  const selectedStackId = useStackStore((state) => state.selectedStackId);
+export function ComponentQuiz({ stackId }: { stackId?: StackId }) {
+  const globalStackId = useStackStore((state) => state.selectedStackId);
+  const selectedStackId = stackId ?? globalStackId;
   const quizTopics = useWorkspaceStore((state) => state.quizTopics);
   const openQuiz = useWorkspaceStore((state) => state.openQuiz);
   const mistakes = useFreeAssemblyStore((state) => state.mistakes);

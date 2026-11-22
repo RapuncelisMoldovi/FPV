@@ -15,11 +15,10 @@ import {
 } from "./icons";
 import {
   EQUIPMENT_GROUPS,
+  getEquipmentCompatibilityReason,
   getEquipmentOption,
-  getPowerSpecs,
   type EquipmentCategoryId,
 } from "../config/drone-equipment";
-import { getPowerCompatibilityReason } from "../../../features/free-assembly/compatibility.js";
 import { getFlightStack } from "../config/flight-stacks";
 import { ASSEMBLY_MODE_LABELS, ASSEMBLY_MODES, type AssemblyMode } from "../../../features/free-assembly/mistakes.js";
 import { useFreeAssemblyStore } from "../store/free-assembly-store";
@@ -44,10 +43,10 @@ export function EquipmentSetup() {
   const setEquipment = useFreeAssemblyStore((state) => state.setEquipment);
   const startAssembly = useFreeAssemblyStore((state) => state.startAssembly);
   const mode = useFreeAssemblyStore((state) => state.mode);
-  const compatibilityReason = getPowerCompatibilityReason(getPowerSpecs(equipment));
   const setMode = useFreeAssemblyStore((state) => state.setMode);
   const selectedStackId = useStackStore((state) => state.selectedStackId);
   const stack = getFlightStack(selectedStackId);
+  const compatibilityReason = getEquipmentCompatibilityReason(equipment, stack.model, stack.vtxProtocol);
 
   return (
     <main className="equipment-setup" aria-labelledby="equipment-setup-title">

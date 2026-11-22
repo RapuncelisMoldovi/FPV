@@ -1,10 +1,12 @@
-import { useEffect, useMemo } from "react";
-import { RoundedBox } from "@react-three/drei";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Html, RoundedBox } from "@react-three/drei";
+import { useFrame } from "@react-three/fiber";
 import {
   CanvasTexture,
   CatmullRomCurve3,
   DoubleSide,
   ExtrudeGeometry,
+  type Group,
   Path,
   RepeatWrapping,
   Shape,
@@ -12,17 +14,17 @@ import {
   TubeGeometry,
   Vector3,
 } from "three";
-import { FRAME_ARM_IDS, MOTOR_PART_IDS, isMotorWindingTouched } from "../../../features/free-assembly/free-assembly.js";
+import { FRAME_ARM_IDS, MOTOR_PART_IDS, SPIN_LABELS, getMotorSpin, isMotorWindingTouched } from "../../../features/free-assembly/free-assembly.js";
 import { getEquipmentOption } from "../config/drone-equipment";
 import type { Point3 } from "../config/flight-stacks";
 import { useFreeAssemblyStore } from "../store/free-assembly-store";
-import { MOTOR_POSITIONS } from "./drone-geometry";
+import { MOTOR_LEAD, MOTOR_POSITIONS } from "./drone-geometry";
+import { MOTOR_PHASE_COLORS } from "../config/drone-wiring";
 
 /** Arm screw positions as fractions of the way from the frame centre to the motor mount. */
 const ARM_FASTENER_SPAN = [0.17, 0.3];
 /** Battery wires at the back of the XT60, matching the wire sources in the wiring scene. */
 const XT60_LEADS = [{ polarity: "positive", x: -0.16 }, { polarity: "negative", x: 0.16 }] as const;
-const MOTOR_LEAD_COLORS =["#23292a", "#3a4240", "#565f5b"];
 
 function Screw({ position, rotation = [0, 0, 0], radius = 0.075 }: { position: Point3; rotation?: Point3; radius?: number }) {
   return (
@@ -259,6 +261,19 @@ export function MotorUnit({ index }: { index: number }) {
   const id = MOTOR_PART_IDS[index]!;
   const fastened = useFreeAssemblyStore((state) => Boolean(state.assembly.parts[id].fastenersInstalled));
   const windingTouched = useFreeAssemblyStore((state) => isMotorWindingTouched(state.assembly, id));
+  const testing = useFreeAssemblyStore((state) => state.assembly.testingMotorId === id);
+  const direction = useFreeAssemblyStore((state) => getMotorSpin(state.assembly, id));
+  const rotor = useRef<Group>(null);
+  const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  useEffect(() => {
+    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const updatePreference = () => setReducedMotion(preference.matches);
+    preference.addEventListener("change", updatePreference);
+    return () => preference.removeEventListener("change", updatePreference);
+  }, []);
+  useFrame((_, delta) => {
+    if (rotor.current && testing && !reducedMotion) rotor.current.rotation.y += delta * 7 * (direction === "cw" ? -1 : 1);
+  });
   const [x, , z] = MOTOR_POSITIONS[index]!;
   return (
     <group userData={{ motorIndex: index, windingTouched }}>
@@ -267,9 +282,9 @@ export function MotorUnit({ index }: { index: number }) {
           <boxGeometry args={[0.3, 0.09, 0.16]} />
           <meshStandardMaterial color="#1a201e" roughness={0.9} />
         </mesh>
-        {MOTOR_LEAD_COLORS.map((color, lead) => (
-          <mesh key={color} position={[(lead - 1) * 0.085, 0.02, 0.78]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[0.032, 0.032, 0.42, 10]} />
+        {MOTOR_PHASE_COLORS.map((color, lead) => (
+          <mesh key={color} position={[(lead - 1) * MOTOR_LEAD.spacing, MOTOR_LEAD.height, (MOTOR_LEAD.start + MOTOR_LEAD.end) / 2]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[MOTOR_LEAD.radius, MOTOR_LEAD.radius, MOTOR_LEAD.end - MOTOR_LEAD.start, 10]} />
             <meshStandardMaterial color={color} roughness={0.7} />
           </mesh>
         ))}
@@ -306,6 +321,7 @@ export function MotorUnit({ index }: { index: number }) {
           </group>
         );
       })}
+      <group ref={rotor}>
       <mesh position={[0, 0.37, 0]} castShadow>
         <cylinderGeometry args={[0.43, 0.45, 0.34, 48, 1, true]} />
         <meshStandardMaterial color={bellColor} metalness={0.94} roughness={0.19} side={DoubleSide} />
@@ -341,6 +357,8 @@ export function MotorUnit({ index }: { index: number }) {
         <cylinderGeometry args={[0.038, 0.038, 0.012, 20]} />
         <meshStandardMaterial color="#222825" metalness={0.5} roughness={0.4} />
       </mesh>
+      </group>
+      {testing && reducedMotion && <Html position={[0, 1.2, 0]} center className="motor-spin-static">{SPIN_LABELS[direction]}</Html>}
     </group>
   );
 }

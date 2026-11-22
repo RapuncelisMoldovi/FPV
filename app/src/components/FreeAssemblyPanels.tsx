@@ -15,10 +15,10 @@ import {
   Power,
   Radio,
   RotateCcw,
-  RotateCw,
   ShieldCheck,
   TriangleAlert,
   Video,
+  Waves,
   Wrench,
 } from "./icons";
 import { useState, type ComponentType } from "react";
@@ -27,6 +27,8 @@ import { Button } from "@ui-sdk/react/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Listbox, ListboxItem, ListboxItemIndicator } from "@ui-sdk/react/listbox";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
+import { Toggle, ToggleIcon } from "@ui-sdk/react/toggle";
+import { ChoiceSelect } from "./choice-select";
 import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import {
   DRONE_PART_IDS,
@@ -34,6 +36,8 @@ import {
   FRAME_PART_IDS,
   MOTOR_PART_IDS,
   PROPELLER_PART_IDS,
+  PROBE_POINTS,
+  PROBE_POINT_LABELS,
   PROPELLER_SPIN,
   SPIN_LABELS,
   STACK_PART_IDS,
@@ -49,23 +53,22 @@ import {
   getPowerSafetyBlockReason,
   getRecommendedAction,
   isDroneFlightReady,
-  isDroneRoutingComplete,
-  isDroneWiringComplete,
   isFrameClosed,
+  isReadyForBenchPower,
   isPropellerPartId,
   isStackInstalled,
-  isStackSecured,
   type BuildStageId,
   type DronePartId,
   type FlightCheckId,
   type PartStatus,
+  type ProbePoint,
 } from "../../../features/free-assembly/free-assembly.js";
-import { getPowerCompatibilityReason } from "../../../features/free-assembly/compatibility.js";
 import { describeBlockReason } from "../../../features/free-assembly/mistakes.js";
-import { getEquipmentOption, getPowerSpecs } from "../config/drone-equipment";
+import { getEquipmentCompatibilityReason, getEquipmentOption } from "../config/drone-equipment";
 import { getFlightStack } from "../config/flight-stacks";
 import { getOperationContext, useFreeAssemblyStore, type PanelSection } from "../store/free-assembly-store";
 import { requestPartCardFocus } from "./part-card-focus";
+import { MotorTestPanel } from "./MotorTestPanel";
 import { useStackStore } from "../store/stack-store";
 
 const PART_CONTENT: Record<DronePartId, { label: string; description: string; icon: ComponentType<{ size?: number }> }> = {
@@ -180,6 +183,7 @@ export function BuildStageTracker() {
             : `Этап ${index + 1} из ${stages.length}: ${stage.label}, выполнено ${stage.done} из ${stage.total}`}
           data-stage={stage.id}
           data-complete={stage.complete}
+          title={stage.label}
         >
           <span className="stage-title">
             <span className="stage-number">{stage.complete ? <Check size={13} /> : index + 1}</span>
@@ -334,13 +338,17 @@ export function FreePartsPanel() {
 export function PreflightPanel() {
   const assembly = useFreeAssemblyStore((state) => state.assembly);
   const stackLayers = useFreeAssemblyStore((state) => state.stackLayers);
-  const completeCheck = useFreeAssemblyStore((state) => state.completeCheck);
+  const probe = useFreeAssemblyStore((state) => state.probe);
+  const probeFeedback = useFreeAssemblyStore((state) => state.probeFeedback);
+  const toggleCurrentLimiter = useFreeAssemblyStore((state) => state.toggleCurrentLimiter);
+  const [probePoints, setProbePoints] = useState<{ red: ProbePoint | ""; black: ProbePoint | "" }>({ red: "", black: "" });
   const toggleFlightCheck = useFreeAssemblyStore((state) => state.toggleFlightCheck);
   const togglePower = useFreeAssemblyStore((state) => state.togglePower);
-  const confirmMotorDirection = useFreeAssemblyStore((state) => state.confirmMotorDirection);
   const mode = useFreeAssemblyStore((state) => state.mode);
   const equipment = useFreeAssemblyStore((state) => state.equipment);
-  const compatibilityReason = getPowerCompatibilityReason(getPowerSpecs(equipment));
+  const selectedStackId = useStackStore((state) => state.selectedStackId);
+  const stack = getFlightStack(selectedStackId);
+  const compatibilityReason = getEquipmentCompatibilityReason(equipment, stack.model, stack.vtxProtocol);
   const missing = getMissingDroneParts(assembly).filter((id) => !isPropellerPartId(id));
   const propellersOn = anyPropellerInstalled(assembly);
   const propellersSecured = arePropellersSecured(assembly);
@@ -349,11 +357,18 @@ export function PreflightPanel() {
   const missingRouting = getMissingRoutedWires(assembly);
   const stackDocked = [...stackLayers.upper, ...stackLayers.lower].every((value) => value === 0);
   const powerSafetyReason = getPowerSafetyBlockReason(assembly);
-  const assemblyComplete = missing.length === 0 && isDroneWiringComplete(assembly) && isDroneRoutingComplete(assembly) && isStackSecured(assembly) && stackDocked && isFrameClosed(assembly) && powerSafetyReason === null;
   const ready = stackDocked && canPowerDrone(assembly);
+  /** Assembled and closed: the rail can be probed and the battery connected, whatever that leads to. */
+  const benchReady = stackDocked && isReadyForBenchPower(assembly);
+  const canProbe = benchReady && !assembly.poweredOn;
+  const reading = probeFeedback?.assembly === assembly ? probeFeedback : null;
+  const probeOptions = (placeholder: string) => [
+    { value: "", label: placeholder },
+    ...PROBE_POINTS.map((point) => ({ value: point, label: PROBE_POINT_LABELS[point] })),
+  ];
   const flightReady = isDroneFlightReady(assembly);
   const flightCheckCount = FLIGHT_CHECK_IDS.filter((id) => assembly.flightChecks[id]).length;
-  const checklistVisible = propellersSecured && assembly.powerTested && !assembly.poweredOn;
+  const checklistVisible = propellersSecured && assembly.powerTested && !assembly.poweredOn && !assembly.limiterFitted;
 
   return (
     <section className="panel preflight-panel" aria-labelledby="preflight-title" data-flight-ready={flightReady} data-flight-check-count={flightCheckCount}>
@@ -388,47 +403,65 @@ export function PreflightPanel() {
         </div>
       ) : (
         <div className="preflight-checks">
-          <label className={assembly.polarityChecked ? "preflight-check complete" : "preflight-check"}>
-            <PlugZap size={18} aria-hidden="true" />
-            <span><strong>Полярность и питание</strong><small>XT60, BAT+/BAT− и вход FC</small></span>
-            <Checkbox
-              checked={assembly.polarityChecked}
-              onCheckedChange={() => completeCheck("polarity")}
-              disabled={!assemblyComplete || assembly.poweredOn || propellersOn}
-              readOnly={assembly.polarityChecked}
-            >
-              <CheckboxIndicator><Check size={17} aria-hidden="true" /></CheckboxIndicator>
-            </Checkbox>
-          </label>
-          <label className={assembly.continuityChecked ? "preflight-check complete" : "preflight-check"}>
-            <Cable size={18} aria-hidden="true" />
-            <span><strong>КЗ и первое включение</strong><small>Мультиметр проверен, дымник подготовлен</small></span>
-            <Checkbox
-              checked={assembly.continuityChecked}
-              onCheckedChange={() => completeCheck("continuity")}
-              disabled={!assemblyComplete || assembly.poweredOn || propellersOn}
-              readOnly={assembly.continuityChecked}
-            >
-              <CheckboxIndicator><Check size={17} aria-hidden="true" /></CheckboxIndicator>
-            </Checkbox>
-          </label>
-          {assembly.poweredOn && (
+          <div className={assembly.polarityChecked ? "preflight-status complete" : "preflight-status"} data-check="polarity" data-checked={assembly.polarityChecked}>
+            <PlugZap size={18} />
+            <span>
+              <strong>Полярность питания</strong>
+              <small>{mode === "exam" ? "Проверяется прозвонкой" : "Щупы на «+» разъёма и «+» платы: мультиметр должен пищать"}</small>
+            </span>
+            {assembly.polarityChecked && <Check size={17} />}
+          </div>
+          <div className={assembly.continuityChecked ? "preflight-status complete" : "preflight-status"} data-check="continuity" data-checked={assembly.continuityChecked}>
+            <Cable size={18} />
+            <span>
+              <strong>Короткое замыкание</strong>
+              <small>{mode === "exam" ? "Проверяется прозвонкой" : "Щупы на «+» и «−» питания: мультиметр должен молчать"}</small>
+            </span>
+            {assembly.continuityChecked && <Check size={17} />}
+          </div>
+          <div className="multimeter" role="group" aria-label="Мультиметр: прозвонка" data-can-probe={canProbe}>
+            <span className="wire-step-label">Мультиметр · режим прозвонки</span>
+            <ChoiceSelect
+              label="Красный щуп"
+              value={probePoints.red}
+              onValueChange={(next) => setProbePoints({ ...probePoints, red: next as ProbePoint | "" })}
+              disabled={!canProbe}
+              options={probeOptions("Красный щуп")}
+            />
+            <ChoiceSelect
+              label="Чёрный щуп"
+              value={probePoints.black}
+              onValueChange={(next) => setProbePoints({ ...probePoints, black: next as ProbePoint | "" })}
+              disabled={!canProbe}
+              options={probeOptions("Чёрный щуп")}
+            />
             <Button
-              className={assembly.powerTested ? "preflight-check complete" : "preflight-check"}
-              onClick={() => confirmMotorDirection()}
-              disabled={assembly.powerTested}
-              data-motor-direction-check
+              className="secondary-action multimeter-probe"
+              onClick={() => { if (probePoints.red && probePoints.black) probe(probePoints.red, probePoints.black); }}
+              disabled={!canProbe || !probePoints.red || !probePoints.black}
+              data-probe
             >
-              <RotateCw size={18} aria-hidden="true" />
-              <span>
-                <strong>Направление вращения моторов сверено</strong>
-                <small>Без пропеллеров по очереди раскрутите моторы и сравните со схемой. Неверное направление меняют в настройках ESC сейчас: с винтами дрон перевернётся на взлёте.</small>
-              </span>
-              {assembly.powerTested && <Check size={17} aria-hidden="true" />}
+              <Waves size={17} />
+              <span>Прозвонить</span>
             </Button>
-          )}
+            {reading && <p className={`wiring-feedback ${reading.type}`} role="status" data-probe-reading={reading.type}>{reading.text}</p>}
+          </div>
         </div>
       )}
+
+      <MotorTestPanel />
+
+      <Toggle
+        className="secondary-action limiter-toggle"
+        pressed={assembly.limiterFitted}
+        onPressedChange={() => toggleCurrentLimiter()}
+        disabled={assembly.poweredOn || (!assembly.limiterFitted && !benchReady)}
+        aria-label="Ограничитель тока"
+        title="Лампа или предохранитель в разрыве питания: при замыкании не пускает ток аккумулятора в плату"
+      >
+        <ToggleIcon><Lightbulb size={17} /></ToggleIcon>
+        <span>{assembly.limiterFitted ? "Снять ограничитель тока" : "Включить ограничитель тока"}</span>
+      </Toggle>
 
       <p className="preflight-readiness" aria-live="polite">
         {assembly.poweredOn && !assembly.powerTested
@@ -453,19 +486,23 @@ export function PreflightPanel() {
                         ? "Установите крепёж верхней пластины в её карточке."
                         : powerSafetyReason
                           ? describeBlockReason(powerSafetyReason, mode)
-                          : assembly.powerTested
-                        ? "Пробное включение выполнено, аккумулятор отключён. Теперь установите пропеллеры."
-                        : ready && compatibilityReason
-                          ? describeBlockReason(compatibilityReason, mode)
-                        : ready
-                          ? "Сборка, укладка и проверки завершены. Можно выполнять пробное включение."
-                          : "Все узлы и провода подключены. Выполните обе электрические проверки."}
+                          : assembly.limiterFitted && assembly.powerTested
+                            ? "Пробное включение выполнено, аккумулятор отключён. Снимите ограничитель тока перед установкой пропеллеров и подготовкой к полёту."
+                            : assembly.powerTested
+                              ? "Пробное включение выполнено, аккумулятор отключён. Теперь установите пропеллеры."
+                              : ready && compatibilityReason
+                                ? describeBlockReason(compatibilityReason, mode)
+                                : ready
+                                  ? "Сборка и укладка завершены, первое включение подготовлено. Можно подключать аккумулятор."
+                                  : mode === "exam"
+                            ? "Все узлы и провода подключены."
+                            : "Все узлы и провода подключены. Прозвоните силовую цепь или подключите аккумулятор через ограничитель тока."}
       </p>
       <Button
         className={assembly.poweredOn ? "primary-action power-off" : "primary-action"}
         data-variant={assembly.poweredOn ? "destructive" : "solid"}
         onClick={togglePower}
-        disabled={propellersOn || (!ready && !assembly.poweredOn)}
+        disabled={propellersOn || (!benchReady && !assembly.poweredOn)}
       >
         <Power size={18} />
         {assembly.poweredOn ? "Отключить аккумулятор" : propellersOn ? "Включение на столе запрещено" : "Подключить аккумулятор"}

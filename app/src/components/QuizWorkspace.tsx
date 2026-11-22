@@ -6,8 +6,11 @@ import { ComponentQuiz } from "./ComponentQuiz";
 import { StackSelector } from "./StackSelector";
 
 export function QuizWorkspace() {
-  const selectedStackId = useStackStore((state) => state.selectedStackId);
+  const assemblyStackId = useStackStore((state) => state.selectedStackId);
   const quizTopics = useWorkspaceStore((state) => state.quizTopics);
+  const quizStackId = useWorkspaceStore((state) => state.quizStackId);
+  const setQuizStackId = useWorkspaceStore((state) => state.setQuizStackId);
+  const selectedStackId = quizStackId ?? assemblyStackId;
   const stack = getFlightStack(selectedStackId);
 
   return (
@@ -17,9 +20,9 @@ export function QuizWorkspace() {
         <h1 id="quiz-workspace-title">Самопроверка по устройству стека и сборке</h1>
         <p>Вопросы о компонентах {stack.brand} {stack.model} и о типичных ошибках сборки. Ответы сопровождаются короткими объяснениями.</p>
       </header>
-      <StackSelector />
+      <StackSelector stackId={selectedStackId} onStackChange={setQuizStackId} />
       <div className="quiz-workspace-body">
-        <ComponentQuiz key={`${selectedStackId}:${quizTopics?.join(",") ?? "all"}`} />
+        <ComponentQuiz key={`${selectedStackId}:${quizTopics?.join(",") ?? "all"}`} stackId={selectedStackId} />
         <aside className="quiz-workspace-note">
           <ListChecks size={20} aria-hidden="true" />
           <div>

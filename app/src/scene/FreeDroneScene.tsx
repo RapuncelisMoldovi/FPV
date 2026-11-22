@@ -59,12 +59,13 @@ import {
   Xt60Plug,
 } from "./DroneParts";
 import { AssemblyDragEvents, AssemblyDropTarget, AssemblyObject } from "./AssemblyObject";
-import { MOTOR_POSITIONS } from "./drone-geometry";
+import { getMotorInward, getMotorLeadEnd, MOTOR_LEAD } from "./drone-geometry";
 import { HarnessRouteMarkers, HarnessTies, type HarnessEndpoints } from "./HarnessRouting";
 import { droneTargetToWorld } from "./esc-layout";
 import { PowerIndicators } from "./PowerIndicators";
 import { ScenePoster } from "./ScenePoster";
 import { SceneTextState } from "./SceneTextState";
+import { PartLabelProjection, PartLabels } from "./PartLabels";
 import { SolderedLabels } from "./SolderedLabels";
 import { VtxPreview } from "./VtxPreview";
 import { useAssemblyDrag, type AssemblyDragCallbacks, type AssemblyDragState } from "./use-assembly-drag";
@@ -125,7 +126,7 @@ function FreeCameraRig({ preset, dragging }: { preset: CameraPreset; dragging: b
       enabled={!dragging}
       enablePan={false}
       minDistance={5}
-      maxDistance={40}
+      maxDistance={26}
       minPolarAngle={0.12}
       maxPolarAngle={Math.PI / 2.05}
       zoomSpeed={0.7}
@@ -220,11 +221,8 @@ function SingleWire({
 
 function wireSource(wire: DroneWireDefinition, peripheralCount: number): Point3 {
   const index = wire.connectionIndex ?? 0;
-  if (wire.partId === "motors") {
-    const [x, y, z] = MOTOR_POSITIONS[wire.motorIndex!]!;
-    const phase = wire.phaseIndex!;
-    return [x * 0.88, y + 0.02 + phase * 0.025, z * 0.88 + (phase - 1) * 0.07];
-  }
+  // A phase wire is the continuation of the lead drawn on the motor itself.
+  if (wire.partId === "motors") return getMotorLeadEnd(wire.motorIndex!, wire.phaseIndex!);
   const offset = (index - (peripheralCount - 1) / 2) * 0.075;
   if (wire.partId === "camera") return [offset, 1.3, -1.34];
   if (wire.partId === "vtx") return [0.35, 1.13 + index * 0.018, 1.25 + offset];
@@ -235,7 +233,10 @@ function wireSource(wire: DroneWireDefinition, peripheralCount: number): Point3 
 
 function looseWireEnd(wire: DroneWireDefinition, from: Point3): Point3 {
   const index = wire.connectionIndex ?? 0;
-  if (wire.partId === "motors") return [from[0] * 0.95, from[1] + 0.12, from[2] * 0.95 + (wire.phaseIndex! - 1) * 0.04];
+  if (wire.partId === "motors") {
+    const [inwardX, inwardZ] = getMotorInward(wire.motorIndex!);
+    return [from[0] + inwardX * 0.16, from[1] + 0.08, from[2] + inwardZ * 0.16];
+  }
   if (wire.partId === "camera") return [from[0], from[1] + 0.09, from[2] + 0.28 + index * 0.035];
   if (wire.partId === "vtx" || wire.partId === "receiver") return [from[0] - 0.27 - index * 0.025, from[1] + 0.08, from[2] + 0.12];
   if (wire.partId === "capacitor") return [from[0], from[1] + 0.08, from[2] + 0.27];
@@ -273,7 +274,7 @@ function DroneWiring() {
         from={from}
         to={to}
         color={wire.color}
-        radius={wire.partId === "motors" ? 0.036 : heavy ? 0.042 : 0.022}
+        radius={wire.partId === "motors" ? MOTOR_LEAD.radius : heavy ? 0.042 : 0.022}
         lift={heavy ? 0.12 : 0.16}
         joint={soldered}
         tip="stripped"
@@ -776,12 +777,13 @@ const DroneModel = memo(function DroneModel({ drag, dragRef, layerDrag, callback
       {wiringVisible && !movingPart && <DroneWiring />}
       {wiringVisible && !movingPart && <WiringTargets />}
       {wiringVisible && !movingPart && <SolderedLabels />}
-      {poweredOn && <PowerIndicators escSignalling={!assembly.powerTested} />}
+      {poweredOn && <PowerIndicators escSignalling={!assembly.powerTested} testingMotorId={assembly.testingMotorId} />}
       {wiringVisible && !movingPart && !solderView && <HarnessTies />}
       {wiringVisible && !movingPart && !solderView && <ActiveHarnessRoutes onDraggingChange={onHarnessDragChange} onHoverChange={onHarnessHoverChange} />}
       {esc.installed && (!solderView || wiringPartId === "xt60") && <Xt60Plug />}
       {movingPart && !isPropellerPartId(movingPart) && !isExam && <AssemblyDropTarget id={movingPart} />}
       {movingPart && isPropellerPartId(movingPart) && <PropellerMounts showSpin={!isExam} />}
+      <PartLabelProjection drag={drag} />
     </group>
   );
 });
@@ -925,6 +927,7 @@ export function FreeDroneScene({ camera }: { camera: CameraPreset }) {
         <AssemblyDragEvents active={drag !== null} dragRef={dragRef} callbacks={callbacks} />
         <LayerDragEvents active={layerDrag !== null} dragRef={layerDragRef} callbacks={layerCallbacks} />
       </Canvas>
+      <PartLabels />
       <ComponentPanel />
       <PartOperationCard />
       {assembly.poweredOn && <VtxPreview />}

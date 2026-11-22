@@ -6,7 +6,7 @@ import { useComponentStore } from "../store/component-store";
 import { selectSolderViewClear, useFreeAssemblyStore } from "../store/free-assembly-store";
 
 /** Board body and solder pads stay; chips, connectors and leads cover the markings. */
-const SOLDER_VIEW_KEPT = new Set<BoardComponentId>(["pads", "esc"]);
+const SOLDER_VIEW_KEPT = new Set<BoardComponentId>(["pads", "power-input", "esc"]);
 
 interface ComponentTargetProps {
   id: BoardComponentId;

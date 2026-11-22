@@ -395,15 +395,20 @@ export interface PowerLeadState {
   heatshrinkFitted: boolean;
   /** Which battery wires are soldered into the connector. */
   connector: Record<Polarity, boolean>;
+  /** The wires sit in each other's contacts. Nothing refuses it: the probe or the current limiter finds it. */
+  reversed: boolean;
   insulated: boolean;
 }
 
 export function createPowerLeadState(): PowerLeadState {
-  return { heatshrinkFitted: false, connector: { positive: false, negative: false }, insulated: false };
+  return { heatshrinkFitted: false, connector: { positive: false, negative: false }, reversed: false, insulated: false };
 }
 
 export interface FreeAssemblyState {
   parts: Record<DronePartId, PartAssemblyState>;
+  motorDirections: Record<MotorPartId, SpinDirection>;
+  motorDirectionChecks: Record<MotorPartId, boolean>;
+  testingMotorId: MotorPartId | null;
   solderedWires: Record<string, boolean>;
   harnesses: Record<HarnessId, HarnessState>;
   xt60: PowerLeadState;
@@ -411,6 +416,8 @@ export interface FreeAssemblyState {
   flightChecks: Record<FlightCheckId, boolean>;
   polarityChecked: boolean;
   continuityChecked: boolean;
+  /** A current limiter sits between the battery and the drone for the first power-up. */
+  limiterFitted: boolean;
   powerTested: boolean;
   poweredOn: boolean;
 }
@@ -419,9 +426,23 @@ export function createSolderedWires(): Record<string, boolean> {
   return Object.fromEntries(DRONE_WIRE_IDS.map((id) => [id, false]));
 }
 
+/** Initial ESC setting that the individual motor test is designed to uncover. */
+export function createMotorDirections(): Record<MotorPartId, SpinDirection> {
+  return { ...MOTOR_SPIN, "motor.2": "cw" };
+}
+
+export function createMotorDirectionChecks(): Record<MotorPartId, boolean> {
+  return Object.fromEntries(MOTOR_PART_IDS.map((id) => [id, false])) as Record<MotorPartId, boolean>;
+}
+
+export function getMotorSpin(state: FreeAssemblyState, id: MotorPartId): SpinDirection {
+  return state.motorDirections[id];
+}
+
 /** Everything that soldering produces; replaced as a whole when the wiring is started over. */
-export function createWiringState(): Pick<FreeAssemblyState, "solderedWires" | "harnesses" | "xt60" | "capacitorInsulated"> {
+export function createWiringState(): Pick<FreeAssemblyState, "motorDirections" | "solderedWires" | "harnesses" | "xt60" | "capacitorInsulated"> {
   return {
+    motorDirections: createMotorDirections(),
     solderedWires: createSolderedWires(),
     harnesses: createHarnessStates(),
     xt60: createPowerLeadState(),
@@ -437,9 +458,12 @@ export function createFreeAssemblyState(): FreeAssemblyState {
   return {
     parts: Object.fromEntries(DRONE_PART_IDS.map((id) => [id, createPartState(id)])) as Record<DronePartId, PartAssemblyState>,
     ...createWiringState(),
+    motorDirectionChecks: createMotorDirectionChecks(),
+    testingMotorId: null,
     flightChecks: createFlightChecks(),
     polarityChecked: false,
     continuityChecked: false,
+    limiterFitted: false,
     powerTested: false,
     poweredOn: false,
   };
@@ -638,11 +662,14 @@ export function getDronePartBlockReason(state: FreeAssemblyState, id: DronePartI
     if (state.poweredOn) {
       return blockReason("power-safety", "Аккумулятор подключён.", "Случайный старт мотора с винтом опасен для рук.", "Перед установкой пропеллеров отключите аккумулятор.");
     }
+    if (state.limiterFitted) {
+      return blockReason("order", "Ограничитель тока ещё включён в цепь питания.", "Он нужен только для безопасного пробного включения, а не для полёта.", "Снимите ограничитель тока в панели «Запуск», затем установите пропеллеры.");
+    }
     if (mountId) {
-      if (PROPELLER_SPIN[id] !== MOTOR_SPIN[mountId]) {
+      if (PROPELLER_SPIN[id] !== getMotorSpin(state, mountId)) {
         return blockReason(
           "propeller-spin",
-          `«${label}» (${SPIN_LABELS[PROPELLER_SPIN[id]]}) не подходит: «${DRONE_PART_LABELS[mountId]}» вращается ${MOTOR_SPIN[mountId] === "cw" ? "по часовой" : "против часовой"}.`,
+          `«${label}» (${SPIN_LABELS[PROPELLER_SPIN[id]]}) не подходит: «${DRONE_PART_LABELS[mountId]}» вращается ${getMotorSpin(state, mountId) === "cw" ? "по часовой" : "против часовой"}.`,
           "С чужим направлением винт толкает воздух вверх, и дрон перевернётся на взлёте.",
           `Поставьте «${label}» на мотор, который вращается ${PROPELLER_SPIN[id] === "cw" ? "по часовой" : "против часовой"}.`,
         );
@@ -714,7 +741,11 @@ export function setDronePartInstalled(state: FreeAssemblyState, id: DronePartId,
     flightChecks: createFlightChecks(),
     polarityChecked: false,
     continuityChecked: false,
+    limiterFitted: state.limiterFitted,
+    motorDirections: state.motorDirections,
     powerTested: isPropellerPartId(id) ? state.powerTested : false,
+    motorDirectionChecks: isPropellerPartId(id) ? state.motorDirectionChecks : createMotorDirectionChecks(),
+    testingMotorId: null,
     poweredOn: false,
   });
 }
@@ -758,6 +789,8 @@ export function setArmFasteners(state: FreeAssemblyState, id: FrameArmId, fasten
     polarityChecked: false,
     continuityChecked: false,
     powerTested: false,
+    motorDirectionChecks: createMotorDirectionChecks(),
+    testingMotorId: null,
     poweredOn: false,
   };
 }
@@ -840,6 +873,8 @@ export function setMotorFasteners(state: FreeAssemblyState, id: MotorPartId, fas
     polarityChecked: false,
     continuityChecked: false,
     powerTested: false,
+    motorDirectionChecks: createMotorDirectionChecks(),
+    testingMotorId: null,
     poweredOn: false,
   };
 }
@@ -915,6 +950,8 @@ export function setStackFasteners(state: FreeAssemblyState, fastened: boolean, c
     polarityChecked: false,
     continuityChecked: false,
     powerTested: false,
+    motorDirectionChecks: createMotorDirectionChecks(),
+    testingMotorId: null,
     poweredOn: false,
   };
 }
@@ -1055,6 +1092,8 @@ export function solderDroneWire(state: FreeAssemblyState, wireId: string): FreeA
     polarityChecked: false,
     continuityChecked: false,
     powerTested: false,
+    motorDirectionChecks: createMotorDirectionChecks(),
+    testingMotorId: null,
     poweredOn: false,
   };
 }
@@ -1089,10 +1128,12 @@ const withElectricalReset = (state: FreeAssemblyState): FreeAssemblyState => ({
   polarityChecked: false,
   continuityChecked: false,
   powerTested: false,
+  motorDirectionChecks: createMotorDirectionChecks(),
+  testingMotorId: null,
   poweredOn: false,
 });
 
-/** Why a harness cannot be laid yet: it is routed as a whole, after soldering and insulation. */
+/** Why a harness cannot be laid yet: it is routed as a whole after its wires are connected. */
 function poweredHarnessReason(): BlockReason {
   return blockReason("power-safety", "При подключённом аккумуляторе укладка запрещена.", "Перекладывая провода под питанием, легко замкнуть контакты.", "Сначала отключите аккумулятор.");
 }
@@ -1103,8 +1144,9 @@ export function getHarnessBlockReason(state: FreeAssemblyState, id: HarnessId): 
   if (missing > 0) {
     return blockReason("order", `Не все провода жгута припаяны — осталось: ${missing}.`, "Жгут укладывают целиком: недостающий провод потом не подвести.", "Сначала припаяйте все провода жгута.");
   }
-  if (id === "power" && !state.xt60.insulated) {
-    return blockReason("order", "Контакты XT60 не изолированы.", "Под стяжкой оголённые контакты могут замкнуть.", "Сначала закройте контакты разъёма XT60 термоусадкой.");
+  // Bare XT60 contacts are not refused here: they stay a hidden short that the probe or the current limiter finds.
+  if (id === "power" && !POLARITIES.every((lead) => state.xt60.connector[lead])) {
+    return blockReason("order", "Провода не припаяны к разъёму XT60.", "Длину и трассу силового жгута задаёт разъём: без него жгут не уложить.", "Сначала припаяйте оба провода к разъёму XT60.");
   }
   if (id === "power" && !state.capacitorInsulated) {
     return blockReason("order", "Выводы конденсатора не изолированы.", "Вывод может коснуться карбоновой рамы и замкнуть питание.", "Сначала изолируйте выводы конденсатора.");
@@ -1267,18 +1309,26 @@ export function getPowerLeadBlockReason(state: FreeAssemblyState, operation: Pow
   return null;
 }
 
-/** Why a battery wire cannot go into the chosen XT60 contact. */
+const oppositePolarity = (polarity: Polarity): Polarity => (polarity === "positive" ? "negative" : "positive");
+
+/** Contact a soldered battery wire sits in; null while the wire is loose. */
+export function getXt60LeadContact(state: FreeAssemblyState, lead: Polarity): Polarity | null {
+  if (!state.xt60.connector[lead]) return null;
+  return state.xt60.reversed ? oppositePolarity(lead) : lead;
+}
+
+/**
+ * Why a battery wire cannot go into the chosen XT60 contact.
+ * A wire in the other polarity's contact is accepted: like on a real bench, the mistake shows up only at the checks.
+ */
 export function getXt60LeadBlockReason(state: FreeAssemblyState, lead: Polarity, contact: Polarity): BlockReason | null {
   const powerLeadReason = getPowerLeadBlockReason(state, "solder");
   if (powerLeadReason) return powerLeadReason;
   if (state.xt60.connector[lead]) return blockReason(null, `${XT60_LEAD_LABELS[lead]} провод уже припаян.`, "Повторная пайка не нужна.", "Перейдите к следующему проводу.");
-  if (lead === contact) return null;
-  return blockReason(
-    "xt60",
-    `${XT60_LEAD_LABELS[lead]} провод попал на контакт «${XT60_CONTACT_LABELS[contact]}».`,
-    "Переполюсовка сожжёт ESC при первом подключении.",
-    `Красный провод паяется к «${XT60_CONTACT_LABELS.positive}», чёрный — к «${XT60_CONTACT_LABELS.negative}».`,
-  );
+  if (getXt60LeadContact(state, oppositePolarity(lead)) === contact) {
+    return blockReason(null, `Контакт «${XT60_CONTACT_LABELS[contact]}» уже занят.`, "В один контакт разъёма входит один провод.", "Выберите свободный контакт.");
+  }
+  return null;
 }
 
 export function fitXt60Heatshrink(state: FreeAssemblyState): FreeAssemblyState {
@@ -1286,10 +1336,11 @@ export function fitXt60Heatshrink(state: FreeAssemblyState): FreeAssemblyState {
   return { ...state, xt60: { ...state.xt60, heatshrinkFitted: true } };
 }
 
-/** Solders one battery wire into an XT60 contact; a swapped contact is refused. */
+/** Solders one battery wire into an XT60 contact; the first wire decides whether the connector ends up reversed. */
 export function solderXt60Lead(state: FreeAssemblyState, lead: Polarity, contact: Polarity): FreeAssemblyState {
   if (getXt60LeadBlockReason(state, lead, contact)) return state;
-  return withElectricalReset({ ...state, xt60: { ...state.xt60, connector: { ...state.xt60.connector, [lead]: true } } });
+  const reversed = state.xt60.connector[oppositePolarity(lead)] ? state.xt60.reversed : lead !== contact;
+  return withElectricalReset({ ...state, xt60: { ...state.xt60, connector: { ...state.xt60.connector, [lead]: true }, reversed } });
 }
 
 export function insulateXt60(state: FreeAssemblyState): FreeAssemblyState {
@@ -1302,7 +1353,7 @@ export function desolderXt60(state: FreeAssemblyState): FreeAssemblyState {
   if (getPowerLeadBlockReason(state, "desolder")) return state;
   return withLooseHarnessesReset(withElectricalReset({
     ...state,
-    xt60: { heatshrinkFitted: state.xt60.heatshrinkFitted && !state.xt60.insulated, connector: { positive: false, negative: false }, insulated: false },
+    xt60: { heatshrinkFitted: state.xt60.heatshrinkFitted && !state.xt60.insulated, connector: { positive: false, negative: false }, reversed: false, insulated: false },
   }));
 }
 
@@ -1322,36 +1373,252 @@ export function isDroneWiringComplete(state: FreeAssemblyState): boolean {
   return getMissingDroneWires(state).length === 0;
 }
 
-export function completeDroneCheck(state: FreeAssemblyState, check: DroneSafetyCheck): FreeAssemblyState {
-  if (getMissingPowerTestParts(state).length > 0 || !isDroneWiringComplete(state) || !isDroneRoutingComplete(state) || !isStackSecured(state) || !areMotorsSecured(state) || !isFrameClosed(state) || getPowerSafetyBlockReason(state) !== null || state.poweredOn || anyPropellerInstalled(state)) return state;
-  return {
-    ...state,
-    polarityChecked: check === "polarity" ? true : state.polarityChecked,
-    continuityChecked: check === "continuity" ? true : state.continuityChecked,
-  };
+/** The drone is assembled, closed and free of propellers: it can be probed and powered on the bench. */
+export function isReadyForBenchPower(state: FreeAssemblyState): boolean {
+  return getMissingPowerTestParts(state).length === 0 && isDroneWiringComplete(state) && isDroneRoutingComplete(state) && isStackSecured(state) && areMotorsSecured(state) && isFrameClosed(state) && getPowerSafetyBlockReason(state) === null && !anyPropellerInstalled(state);
 }
 
+/** A wiring mistake that nothing refused while soldering and that only shows up on the power rail. */
+export type PowerFault = "short" | "reversed";
+
+/** Bare XT60 contacts touch under the strap and short the rail; swapped wires feed the board backwards. */
+export function getPowerFault(state: FreeAssemblyState): PowerFault | null {
+  if (!POLARITIES.every((lead) => state.xt60.connector[lead])) return null;
+  if (!state.xt60.insulated) return "short";
+  return state.xt60.reversed ? "reversed" : null;
+}
+
+export const PROBE_POINTS = ["xt60.positive", "xt60.negative", "esc.positive", "esc.negative"] as const;
+export type ProbePoint = (typeof PROBE_POINTS)[number];
+export const PROBE_POINT_LABELS: Record<ProbePoint, string> = {
+  "xt60.positive": "Разъём XT60: контакт «+»",
+  "xt60.negative": "Разъём XT60: контакт «−»",
+  "esc.positive": "Плата ESC: силовая площадка «+»",
+  "esc.negative": "Плата ESC: силовая площадка «−»",
+};
+
+const PROBE_POINT_PHRASES: Record<ProbePoint, string> = {
+  "xt60.positive": "контактом «+» разъёма XT60",
+  "xt60.negative": "контактом «−» разъёма XT60",
+  "esc.positive": "силовой площадкой «+» платы ESC",
+  "esc.negative": "силовой площадкой «−» платы ESC",
+};
+
+/** The bare reading, as it is told in both modes. */
+export function describeProbeReading(a: ProbePoint, b: ProbePoint, beep: boolean): string {
+  return `Мультиметр ${beep ? "пищит" : "молчит"} между ${PROBE_POINT_PHRASES[a]} и ${PROBE_POINT_PHRASES[b]}.`;
+}
+
+/** What a multimeter in continuity mode shows between two points, and what it means for the checks. */
+export interface ProbeReading {
+  beep: boolean;
+  /** The check this pair of points answers; null when the pair settles neither. */
+  check: DroneSafetyCheck | null;
+  passed: boolean;
+  /** The wiring mistake the reading gives away. */
+  fault: BlockReason | null;
+}
+
+/** Why the power rail cannot be probed yet. */
+export function getProbeBlockReason(state: FreeAssemblyState): BlockReason | null {
+  if (state.poweredOn) return blockReason("power-safety", "Аккумулятор подключён.", "Прозвонка под напряжением ничего не покажет и сожжёт прибор.", "Сначала отключите аккумулятор.");
+  if (!isReadyForBenchPower(state)) return blockReason(null, "Дрон ещё не готов к проверке.", "Прозванивать пока нечего.", "Завершите сборку, укладку проводов и снимите пропеллеры.");
+  return null;
+}
+
+const probeSide = (point: ProbePoint) => point.split(".")[0];
+const probeSign = (point: ProbePoint) => point.split(".")[1] as Polarity;
+
+function shortFault(a: ProbePoint, b: ProbePoint): BlockReason {
+  return blockReason(
+    "xt60",
+    describeProbeReading(a, b, true),
+    "Плюс и минус питания замкнуты: аккумулятор отдаст в это замыкание весь свой ток, провода и ESC сгорят.",
+    "Оголённые контакты разъёма XT60 касаются друг друга: закройте их термоусадкой.",
+  );
+}
+
+function reversedFault(a: ProbePoint, b: ProbePoint, beep: boolean): BlockReason {
+  return blockReason(
+    "xt60",
+    describeProbeReading(a, b, beep),
+    "Плюс разъёма не приходит на плюс платы: при подключении аккумулятора ESC получит обратную полярность и сгорит.",
+    "Провода в разъёме перепутаны: отпаяйте их от XT60 и припаяйте красный к «+», чёрный — к «−».",
+  );
+}
+
+/** Reading between two different points of the unpowered rail; null when the rail cannot be probed. */
+export function readProbe(state: FreeAssemblyState, a: ProbePoint, b: ProbePoint): ProbeReading | null {
+  if (a === b || getProbeBlockReason(state)) return null;
+  const short = getPowerFault(state) === "short";
+  // An XT60 contact reaches the board through the wire soldered into it.
+  const rail = (point: ProbePoint) => (probeSide(point) === "xt60" && state.xt60.reversed ? oppositePolarity(probeSign(point)) : probeSign(point));
+  const beep = short || rail(a) === rail(b);
+  if (probeSide(a) === probeSide(b)) return { beep, check: "continuity", passed: !beep, fault: beep ? shortFault(a, b) : null };
+  if (probeSign(a) === probeSign(b)) return { beep, check: "polarity", passed: beep, fault: beep ? null : reversedFault(a, b, beep) };
+  return { beep, check: null, passed: false, fault: beep ? (short ? shortFault(a, b) : reversedFault(a, b, beep)) : null };
+}
+
+/** Probes two points; a reading that settles a check in the drone's favour completes that check. */
+export function applyProbe(state: FreeAssemblyState, a: ProbePoint, b: ProbePoint): FreeAssemblyState {
+  const reading = readProbe(state, a, b);
+  if (!reading?.passed || !reading.check) return state;
+  if (reading.check === "polarity") return state.polarityChecked ? state : { ...state, polarityChecked: true };
+  return state.continuityChecked ? state : { ...state, continuityChecked: true };
+}
+
+const STANDARD_PROBES: Record<DroneSafetyCheck, [ProbePoint, ProbePoint]> = {
+  polarity: ["xt60.positive", "esc.positive"],
+  continuity: ["xt60.positive", "xt60.negative"],
+};
+
+/** Runs the usual probe for a check: plus to plus for polarity, plus to minus for a short. */
+export function completeDroneCheck(state: FreeAssemblyState, check: DroneSafetyCheck): FreeAssemblyState {
+  return applyProbe(state, ...STANDARD_PROBES[check]);
+}
+
+export function getCurrentLimiterBlockReason(state: FreeAssemblyState): BlockReason | null {
+  if (state.poweredOn) return blockReason("power-safety", "Аккумулятор подключён.", "Ограничитель включают в разрыв до подачи питания: под напряжением цепь не размыкают.", "Сначала отключите аккумулятор.");
+  return !state.limiterFitted && !isReadyForBenchPower(state)
+    ? blockReason(null, "Дрон ещё не готов к пробному включению.", "Ограничитель подключают к полностью собранной цепи без пропеллеров.", "Завершите сборку и снимите пропеллеры.")
+    : null;
+}
+
+/** Puts the current limiter between the battery and the drone, or takes it out. */
+export function setCurrentLimiter(state: FreeAssemblyState, fitted: boolean): FreeAssemblyState {
+  if (state.limiterFitted === fitted || getCurrentLimiterBlockReason(state)) return state;
+  return { ...state, limiterFitted: fitted };
+}
+
+/**
+ * What connecting the battery leads to.
+ * "limited": the limiter's lamp glows and no current reaches the board. "damaged": the fault got the full battery current.
+ */
+export type PowerOnOutcome =
+  | { kind: "on" }
+  | { kind: "blocked"; reason: BlockReason | null }
+  | { kind: "limited"; reason: BlockReason }
+  | { kind: "damaged"; reason: BlockReason };
+
+export function getPowerOnOutcome(state: FreeAssemblyState): PowerOnOutcome {
+  if (!isReadyForBenchPower(state)) return { kind: "blocked", reason: null };
+  const fault = getPowerFault(state);
+  if (fault && state.limiterFitted) {
+    return {
+      kind: "limited",
+      reason: blockReason(
+        "xt60",
+        "Лампа ограничителя тока горит в полный накал.",
+        "В силовой цепи ошибка, но ограничитель не пустил ток в плату, и она цела. Без него ESC сгорел бы.",
+        fault === "short"
+          ? "Отключите аккумулятор: оголённые контакты XT60 замкнуты, закройте их термоусадкой."
+          : "Отключите аккумулятор: провода в разъёме XT60 перепутаны, отпаяйте и припаяйте их заново.",
+      ),
+    };
+  }
+  if (fault) {
+    return {
+      kind: "damaged",
+      reason: blockReason(
+        "power-safety",
+        "Аккумулятор подключён напрямую к цепи с ошибкой: плата ESC сгорела.",
+        "На реальном дроне плату регуляторов пришлось бы менять; в тренажёре она заменена.",
+        "Найдите ошибку прозвонкой, исправьте её и подавайте первое питание через ограничитель тока.",
+      ),
+    };
+  }
+  if (!state.limiterFitted && !(state.polarityChecked && state.continuityChecked)) {
+    return {
+      kind: "blocked",
+      reason: blockReason(
+        "power-safety",
+        "Питание подаётся вслепую: цепь не прозвонена, ограничителя тока нет.",
+        "Если в сборке осталось замыкание или переполюсовка, ESC сгорит в первую же секунду.",
+        "Прозвоните полярность и цепь на замыкание или подключите аккумулятор через ограничитель тока.",
+      ),
+    };
+  }
+  return { kind: "on" };
+}
+
+/** True when connecting the battery now powers the drone up. */
 export function canPowerDrone(state: FreeAssemblyState): boolean {
-  return getMissingPowerTestParts(state).length === 0 && isDroneWiringComplete(state) && isDroneRoutingComplete(state) && isStackSecured(state) && areMotorsSecured(state) && isFrameClosed(state) && getPowerSafetyBlockReason(state) === null && state.polarityChecked && state.continuityChecked && !anyPropellerInstalled(state);
+  return getPowerOnOutcome(state).kind === "on";
 }
 
 /** Connects or disconnects the battery; the bench test counts only once the motor spin has been checked under power. */
 export function toggleDronePower(state: FreeAssemblyState): FreeAssemblyState {
-  if (state.poweredOn) return { ...state, poweredOn: false };
-  return canPowerDrone(state) ? { ...state, poweredOn: true } : state;
+  if (state.poweredOn) return { ...state, poweredOn: false, testingMotorId: null };
+  return canPowerDrone(state) ? { ...state, poweredOn: true, testingMotorId: null } : state;
 }
 
-/**
- * Confirms, with the battery connected and no propellers, that every motor spins its own way.
- * A wrong direction is fixed in the ESC settings now: with a propeller on, the drone would flip on take-off.
- */
-export function confirmMotorDirection(state: FreeAssemblyState): FreeAssemblyState {
-  if (!state.poweredOn || state.powerTested || anyPropellerInstalled(state)) return state;
-  return { ...state, powerTested: true };
+export function getMotorTestBlockReason(state: FreeAssemblyState): BlockReason | null {
+  if (!state.poweredOn) return blockReason(null, "Аккумулятор отключён.", "Мотор не сможет вращаться.", "Подключите аккумулятор без пропеллеров.");
+  if (anyPropellerInstalled(state)) return blockReason("power-safety", "На моторах установлены пропеллеры.", "Запуск мотора с винтом на рабочем столе опасен.", "Снимите все пропеллеры.");
+  return isReadyForBenchPower(state) ? null : blockReason(null, "Дрон ещё не готов к проверке моторов.", "Запускать незакреплённый или неподключённый мотор нельзя.", "Завершите сборку и подключение проводов.");
+}
+
+export function startMotorTest(state: FreeAssemblyState, id: MotorPartId): FreeAssemblyState {
+  if (getMotorTestBlockReason(state)) return state;
+  return { ...state, testingMotorId: id };
+}
+
+export function stopMotorTest(state: FreeAssemblyState): FreeAssemblyState {
+  return state.testingMotorId === null ? state : { ...state, testingMotorId: null };
+}
+
+export function getMotorDirectionConfirmationBlockReason(state: FreeAssemblyState, id: MotorPartId, observed: SpinDirection): BlockReason | null {
+  const testReason = getMotorTestBlockReason(state);
+  if (testReason) return testReason;
+  if (state.testingMotorId !== id) return blockReason("order", "Сначала запустите мотор, направление которого проверяете.", "Нельзя подтвердить вращение, которого вы не видели.", "Запустите этот мотор и посмотрите на его ротор.");
+  return observed === getMotorSpin(state, id)
+    ? null
+    : blockReason("orientation", "Выбрано не то направление, которое вращается в сцене.", "Если принять ошибочное наблюдение, пропеллер будет поставлен неверно.", "Ещё раз посмотрите на ротор и выберите CW или CCW.");
+}
+
+export function getWrongMotorDirectionReason(state: FreeAssemblyState, id: MotorPartId): BlockReason | null {
+  const actual = getMotorSpin(state, id);
+  const expected = MOTOR_SPIN[id];
+  if (actual === expected) return null;
+  return blockReason(
+    "orientation",
+    `«${DRONE_PART_LABELS[id]}» вращается ${SPIN_LABELS[actual].toLowerCase()}, а по схеме должен ${SPIN_LABELS[expected].toLowerCase()}.`,
+    "С пропеллером на таком моторе дрон перевернётся при взлёте.",
+    "Измените направление в настройках ESC или отключите аккумулятор и поменяйте местами два фазных провода, затем повторите проверку.",
+  );
+}
+
+function areMotorDirectionsConfirmed(state: FreeAssemblyState): boolean {
+  return MOTOR_PART_IDS.every((id) => state.motorDirectionChecks[id] && getMotorSpin(state, id) === MOTOR_SPIN[id]);
+}
+
+export function confirmMotorDirection(state: FreeAssemblyState, id: MotorPartId, observed: SpinDirection): FreeAssemblyState {
+  if (getMotorDirectionConfirmationBlockReason(state, id, observed)) return state;
+  const motorDirectionChecks = { ...state.motorDirectionChecks, [id]: true };
+  const next = { ...state, motorDirectionChecks, testingMotorId: null };
+  return { ...next, powerTested: areMotorDirectionsConfirmed(next) };
+}
+
+export function reverseMotorDirectionInEsc(state: FreeAssemblyState, id: MotorPartId): FreeAssemblyState {
+  if (!state.poweredOn || anyPropellerInstalled(state) || !state.motorDirectionChecks[id] || !getWrongMotorDirectionReason(state, id)) return state;
+  const motorDirections = { ...state.motorDirections, [id]: MOTOR_SPIN[id] };
+  return {
+    ...state,
+    motorDirections,
+    motorDirectionChecks: { ...state.motorDirectionChecks, [id]: false },
+    testingMotorId: null,
+    powerTested: false,
+  };
+}
+
+export function swapMotorPhaseWires(state: FreeAssemblyState, id: MotorPartId): FreeAssemblyState {
+  const wires = DRONE_WIRE_IDS.filter((wireId) => getWireOwnerPart(wireId) === id);
+  if (state.poweredOn || anyPropellerInstalled(state) || !state.motorDirectionChecks[id] || !getWrongMotorDirectionReason(state, id) || wires.some((wireId) => !state.solderedWires[wireId])) return state;
+  return withElectricalReset({ ...state, motorDirections: { ...state.motorDirections, [id]: MOTOR_SPIN[id] } });
 }
 
 function canUseFlightChecklist(state: FreeAssemblyState): boolean {
-  return getMissingDroneParts(state).length === 0 && isDroneWiringComplete(state) && isDroneRoutingComplete(state) && isStackSecured(state) && areMotorsSecured(state) && isFrameClosed(state) && getPowerSafetyBlockReason(state) === null && arePropellersSecured(state) && state.powerTested && !state.poweredOn;
+  return getMissingDroneParts(state).length === 0 && isDroneWiringComplete(state) && isDroneRoutingComplete(state) && isStackSecured(state) && areMotorsSecured(state) && isFrameClosed(state) && getPowerSafetyBlockReason(state) === null && arePropellersSecured(state) && state.powerTested && !state.poweredOn && !state.limiterFitted;
 }
 
 export function toggleDroneFlightCheck(state: FreeAssemblyState, check: FlightCheckId): FreeAssemblyState {
@@ -1423,10 +1690,11 @@ export function getRecommendedAction(state: FreeAssemblyState, context: PartOper
   const closingStep = firstStep(["frame.top", "battery"]);
   if (closingStep) return closingStep;
   if (!state.powerTested) {
-    if (!state.polarityChecked) return { text: "отметить проверку «Полярность и питание»", target: launch };
-    if (!state.continuityChecked) return { text: "отметить проверку «КЗ и первое включение»", target: launch };
+    if (!state.polarityChecked) return { text: "прозвонить полярность питания мультиметром", target: launch };
+    if (!state.continuityChecked) return { text: "прозвонить силовую цепь на короткое замыкание", target: launch };
     return { text: "подключить аккумулятор для пробного включения", target: launch };
   }
+  if (state.limiterFitted) return { text: "снять ограничитель тока после пробного включения", target: launch };
   const propellerStep = firstStep(PROPELLER_PART_IDS);
   if (propellerStep) return propellerStep;
   const openChecks = FLIGHT_CHECK_IDS.filter((id) => !state.flightChecks[id]).length;

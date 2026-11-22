@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { createAgent } from "@ui-sdk/react/agent";
 import { beforeEach, expect, test, vi } from "vitest";
 import { createFreeAssemblyState } from "../../../features/free-assembly/free-assembly.js";
@@ -12,6 +12,8 @@ import { ComponentQuiz } from "./ComponentQuiz";
 import { ConfirmAction } from "./ConfirmAction";
 import { EquipmentSetup } from "./EquipmentSetup";
 import { FreeAssembly } from "./FreeAssembly";
+import { MotorTestPanel } from "./MotorTestPanel";
+import { QuizWorkspace } from "./QuizWorkspace";
 
 vi.mock("../scene/FreeDroneScene", () => ({
   FreeDroneScene: () => <div data-testid="free-drone-scene" />,
@@ -29,7 +31,7 @@ function expectNamedControls() {
 beforeEach(() => {
   approve = false;
   useStackStore.setState({ selectedStackId: DEFAULT_STACK_ID });
-  useWorkspaceStore.setState({ workspace: "free", quizTopics: null });
+  useWorkspaceStore.setState({ workspace: "free", quizTopics: null, quizStackId: null });
   useFreeAssemblyStore.setState({
     assembly: createFreeAssemblyState(),
     stackLayers: { upper: [0, 0, 0], lower: [0, 0, 0] },
@@ -44,6 +46,7 @@ beforeEach(() => {
     mistakes: [],
     timer: createAssemblyTimer(),
     summaryDismissed: false,
+    lastAttempt: null,
     schemeVisible: false,
     history: [],
     historyGroup: null,
@@ -81,7 +84,8 @@ test("workbench navigation is visible to the agent and switches real panels", as
   });
   expect(result.ok, result.error?.message).toBe(true);
   expect(useFreeAssemblyStore.getState().activeSection).toBe("wiring");
-  expect(screen.getByRole("radio", { name: /Провода/ }).getAttribute("aria-checked")).toBe("true");
+  const panelSections = screen.getByRole("radiogroup", { name: "Разделы панели" });
+  expect(within(panelSections).getByRole("radio", { name: /Провода/ }).getAttribute("aria-checked")).toBe("true");
   expectNamedControls();
 });
 
@@ -98,6 +102,42 @@ test("quiz can be started and answered through the agent", async () => {
   });
   expect(result.ok, result.error?.message).toBe(true);
   expect(screen.getByText("Верно")).toBeTruthy();
+});
+
+test("motor controls are named and stop the active motor through the agent", async () => {
+  const assembly = { ...createFreeAssemblyState(), poweredOn: true, testingMotorId: "motor.0" as const };
+  useFreeAssemblyStore.setState({ assembly });
+  render(<MotorTestPanel />);
+  const labels = expectNamedControls().map((entry) => entry.label);
+  for (const label of ["Остановить Мотор 1", "CW · по часовой", "CCW · против часовой"]) {
+    expect(labels, `${label} is missing in ${JSON.stringify(labels)}`).toContain(label);
+  }
+
+  expect(screen.getByRole("status").textContent).toBe("Ротор: CW · по часовой");
+  const result = await agent.act({ steps: [{ ref: "Остановить Мотор 1", action: "press" }] });
+  expect(result.ok, result.error?.message).toBe(true);
+  expect(useFreeAssemblyStore.getState().assembly.testingMotorId).toBeNull();
+  expect(screen.queryByRole("group", { name: "Наблюдаемое направление: Мотор 1" })).toBeNull();
+});
+
+test("quiz stack selection does not reset the current assembly", async () => {
+  const assembly = {
+    ...createFreeAssemblyState(),
+    solderedWires: { ...createFreeAssemblyState().solderedWires, "camera:0": true },
+  };
+  const history = [{ assembly: createFreeAssemblyState(), stackLayers: { upper: [0, 0, 0] as [number, number, number], lower: [0, 0, 0] as [number, number, number] } }];
+  useFreeAssemblyStore.setState({ assembly, history, configuring: false });
+  render(<QuizWorkspace />);
+
+  const result = await agent.act({
+    steps: [{ ref: "Модель стека", action: "setValue", args: ["tmotor-f7-se"] }],
+  });
+
+  expect(result.ok, result.error?.message).toBe(true);
+  expect(useStackStore.getState().selectedStackId).toBe(DEFAULT_STACK_ID);
+  expect(useFreeAssemblyStore.getState().assembly).toBe(assembly);
+  expect(useFreeAssemblyStore.getState().history).toBe(history);
+  expect(screen.getByText(/Вопросы о компонентах T-Motor Velox F7 SE/)).toBeTruthy();
 });
 
 test("a destructive reset requires approval before its confirming action runs", async () => {

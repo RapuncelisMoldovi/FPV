@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
-import { Html } from "@react-three/drei";
 import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { BoxGeometry, DoubleSide, EdgesGeometry, Group, MathUtils, Plane, Raycaster, Vector2, Vector3 } from "three";
-import { DRONE_PART_LABELS, DRONE_PART_LAYOUT, getInstalledTarget, type DronePartId } from "../../../features/free-assembly/free-assembly.js";
+import { DRONE_PART_LAYOUT, getInstalledTarget, type DronePartId } from "../../../features/free-assembly/free-assembly.js";
 import type { Point3 } from "../config/flight-stacks";
 import { useFreeAssemblyStore } from "../store/free-assembly-store";
 import { DRAG_START_THRESHOLD_PX, type AssemblyDragCallbacks, type AssemblyDragState } from "./use-assembly-drag";
@@ -39,7 +38,7 @@ const SELECTED_COLOR = "#c8f57a";
 const ignoreRaycast = () => null;
 
 /** Outline around a part: thin while the pointer or focus is on it, filled once it is the selected part. */
-function PartHighlight({ center, size, rotationY, selected }: { center: Point3; size: Point3; rotationY: number; selected: boolean }) {
+function PartHighlight({ center, size, rotationY, selected, visible }: { center: Point3; size: Point3; rotationY: number; selected: boolean; visible: boolean }) {
   const edges = useMemo(() => {
     const box = new BoxGeometry(size[0] * 1.06, size[1] * 1.06, size[2] * 1.06);
     const geometry = new EdgesGeometry(box);
@@ -49,7 +48,7 @@ function PartHighlight({ center, size, rotationY, selected }: { center: Point3; 
   useEffect(() => () => edges.dispose(), [edges]);
   const color = selected ? SELECTED_COLOR : HOVER_COLOR;
   return (
-    <group position={center} rotation={[0, rotationY, 0]} userData={{ partHighlight: selected ? "selected" : "hovered" }}>
+    <group visible={visible} position={center} rotation={[0, rotationY, 0]} userData={{ partHighlight: selected ? "selected" : "hovered" }}>
       <lineSegments geometry={edges} raycast={ignoreRaycast} renderOrder={5}>
         <lineBasicMaterial color={color} transparent opacity={selected ? 1 : 0.8} depthTest={false} />
       </lineSegments>
@@ -149,12 +148,7 @@ export function AssemblyObject({ id, drag, dragRef, callbacks, yieldToComponents
       userData={{ partId: id, installed, locked }}
     >
       <PartReveal>{children}</PartReveal>
-      {!quiet && (hovered || selected) && !lifted && <PartHighlight center={hitCenter} size={layout.ghostSize} rotationY={layout.ghostRotationY ?? 0} selected={selected} />}
-      {!quiet && (hovered || selected) && !lifted && (
-        <Html position={[hitCenter[0], hitCenter[1] + layout.ghostSize[1] / 2 + 0.3, hitCenter[2]]} center zIndexRange={[4, 0]} style={{ pointerEvents: "none" }}>
-          <span className={selected ? "part-label selected" : "part-label"} data-part-label={id}>{DRONE_PART_LABELS[id]}</span>
-        </Html>
-      )}
+      <PartHighlight key="highlight" visible={!quiet && (hovered || selected) && !lifted} center={hitCenter} size={layout.ghostSize} rotationY={layout.ghostRotationY ?? 0} selected={selected} />
       {!installed && (
         <mesh position={hitCenter} rotation={[0, layout.ghostRotationY ?? 0, 0]}>
           <boxGeometry args={layout.ghostSize} />

@@ -1,4 +1,10 @@
-import type { PowerSpecs } from "../../../features/free-assembly/compatibility.js";
+import {
+  getPowerCompatibilityReason,
+  getVtxCompatibilityReason,
+  type PowerSpecs,
+  type VtxCompatibilitySpecs,
+  type VtxProtocol,
+} from "../../../features/free-assembly/compatibility.js";
 
 export const EQUIPMENT_CATEGORY_IDS = [
   "frame",
@@ -43,6 +49,7 @@ export interface EquipmentOption {
   sourceUrl: string;
   visual: EquipmentVisual;
   power?: EquipmentPower;
+  vtxProtocol?: VtxProtocol;
 }
 
 export interface EquipmentGroup {
@@ -143,6 +150,7 @@ export const EQUIPMENT_GROUPS: EquipmentGroup[] = [
         description: "Передатчик с SmartAudio; четыре соединения остаются прежними.",
         sourceUrl: "https://www.team-blacksheep.com/media/files/tbs-unify-pro32-manual.pdf",
         visual: { bodyColor: "#303a35", accentColor: "#9ba8a1" },
+        vtxProtocol: "smartaudio",
       },
       {
         id: "holybro-atlatl",
@@ -152,6 +160,7 @@ export const EQUIPMENT_GROUPS: EquipmentGroup[] = [
         description: "Компактный VTX с SmartAudio 2.0 и регулируемой мощностью.",
         sourceUrl: "https://holybro.com/products/atlatl-hv-micro",
         visual: { bodyColor: "#293a38", accentColor: "#aeb8b3" },
+        vtxProtocol: "smartaudio",
       },
     ],
   },
@@ -288,4 +297,18 @@ export function getPowerSpecs(selection: EquipmentSelection): PowerSpecs {
     motorName: motors.name,
     motorCells: motors.power?.motorCells ?? [3, 6],
   };
+}
+
+export function getVtxSpecs(selection: EquipmentSelection, stackName: string, stackProtocol: VtxProtocol): VtxCompatibilitySpecs {
+  const vtx = getEquipmentOption("vtx", selection.vtx);
+  return {
+    vtxName: vtx.name,
+    vtxProtocol: vtx.vtxProtocol ?? "smartaudio",
+    stackName,
+    stackProtocol,
+  };
+}
+
+export function getEquipmentCompatibilityReason(selection: EquipmentSelection, stackName: string, stackProtocol: VtxProtocol) {
+  return getPowerCompatibilityReason(getPowerSpecs(selection)) ?? getVtxCompatibilityReason(getVtxSpecs(selection, stackName, stackProtocol));
 }

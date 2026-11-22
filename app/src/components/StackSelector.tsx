@@ -1,11 +1,19 @@
 import { Layers3 } from "./icons";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
+import { VTX_PROTOCOL_LABELS } from "../../../features/free-assembly/compatibility.js";
 import { FLIGHT_STACKS, getFlightStack, type StackId } from "../config/flight-stacks";
 import { useStackStore } from "../store/stack-store";
 
-export function StackSelector() {
-  const selectedStackId = useStackStore((state) => state.selectedStackId);
-  const selectStack = useStackStore((state) => state.selectStack);
+interface StackSelectorProps {
+  stackId?: StackId;
+  onStackChange?: (id: StackId) => void;
+}
+
+export function StackSelector({ stackId, onStackChange }: StackSelectorProps) {
+  const globalStackId = useStackStore((state) => state.selectedStackId);
+  const selectGlobalStack = useStackStore((state) => state.selectStack);
+  const selectedStackId = stackId ?? globalStackId;
+  const selectStack = onStackChange ?? selectGlobalStack;
   const selected = getFlightStack(selectedStackId);
 
   return (
@@ -32,7 +40,7 @@ export function StackSelector() {
               <span className="stack-brand">{stack.brand}</span>
               <strong>{stack.model}</strong>
               <span className="stack-esc">{stack.escName}</span>
-              <span className="stack-rating">{stack.current} · {stack.voltage}</span>
+              <span className="stack-rating">{stack.current} · {stack.voltage} · {VTX_PROTOCOL_LABELS[stack.vtxProtocol]}</span>
             </span>
           </label>
         ))}
