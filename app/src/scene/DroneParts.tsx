@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Html, RoundedBox } from "@react-three/drei";
+import { useEffect, useMemo, useRef } from "react";
+import { RoundedBox } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import {
   CanvasTexture,
@@ -20,6 +20,8 @@ import type { Point3 } from "../config/flight-stacks";
 import { useFreeAssemblyStore } from "../store/free-assembly-store";
 import { MOTOR_LEAD, MOTOR_POSITIONS } from "./drone-geometry";
 import { MOTOR_PHASE_COLORS } from "../config/drone-wiring";
+import { SceneHtml } from "./SceneHtml";
+import { useReducedMotion } from "./use-reduced-motion";
 
 /** Arm screw positions as fractions of the way from the frame centre to the motor mount. */
 const ARM_FASTENER_SPAN = [0.17, 0.3];
@@ -264,13 +266,7 @@ export function MotorUnit({ index }: { index: number }) {
   const testing = useFreeAssemblyStore((state) => state.assembly.testingMotorId === id);
   const direction = useFreeAssemblyStore((state) => getMotorSpin(state.assembly, id));
   const rotor = useRef<Group>(null);
-  const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-  useEffect(() => {
-    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const updatePreference = () => setReducedMotion(preference.matches);
-    preference.addEventListener("change", updatePreference);
-    return () => preference.removeEventListener("change", updatePreference);
-  }, []);
+  const reducedMotion = useReducedMotion();
   useFrame((_, delta) => {
     if (rotor.current && testing && !reducedMotion) rotor.current.rotation.y += delta * 7 * (direction === "cw" ? -1 : 1);
   });
@@ -358,7 +354,7 @@ export function MotorUnit({ index }: { index: number }) {
         <meshStandardMaterial color="#222825" metalness={0.5} roughness={0.4} />
       </mesh>
       </group>
-      {testing && reducedMotion && <Html position={[0, 1.2, 0]} center className="motor-spin-static">{SPIN_LABELS[direction]}</Html>}
+      {testing && reducedMotion && <SceneHtml position={[0, 1.2, 0]} center className="motor-spin-static">{SPIN_LABELS[direction]}</SceneHtml>}
     </group>
   );
 }

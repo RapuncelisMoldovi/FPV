@@ -12,6 +12,7 @@ import {
 } from "three";
 import { getFlightStack, type BoardEdge, type FlightStackDefinition, type Point3 } from "../config/flight-stacks";
 import { selectSolderViewClear, useFreeAssemblyStore } from "../store/free-assembly-store";
+import { useReducedMotion } from "./use-reduced-motion";
 import { useStackStore } from "../store/stack-store";
 import { MOUNT_HOLES } from "./flight-controller-layout";
 import { EscBoard } from "./EscBoard";
@@ -343,6 +344,7 @@ interface FlightControllerProps {
   scale?: number;
   upperOffset?: Point3;
   lowerOffset?: Point3;
+  liveLayerDrag?: { current: { layer: "upper" | "lower"; position: Point3 } | null };
   componentsDisabled?: boolean;
   layerDrag?: StackLayerPointerHandlers;
   lowerLayerDrag?: StackLayerPointerHandlers;
@@ -357,6 +359,7 @@ export function FlightController({
   scale = 1,
   upperOffset = [0, 0, 0],
   lowerOffset = [0, 0, 0],
+  liveLayerDrag,
   componentsDisabled = false,
   layerDrag,
   lowerLayerDrag,
@@ -376,12 +379,13 @@ export function FlightController({
 
   const freelySeparated = [...upperOffset, ...lowerOffset].some((value) => value !== 0);
   const fcGroup = useRef<Group>(null);
-  const reducedMotion = useMemo(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches, []);
+  const reducedMotion = useReducedMotion();
   const gyroPosition: Point3 = config.variant === "holybro" ? [-0.82, 0.125, -0.55] : [0.78, 0.125, 0.72];
 
   useFrame((_, delta) => {
     if (!fcGroup.current) return;
-    const [x, y, z] = upperOffset;
+    const live = liveLayerDrag?.current;
+    const [x, y, z] = live?.layer === "upper" ? live.position : upperOffset;
     if (reducedMotion) {
       fcGroup.current.position.set(x, y, z);
       return;
@@ -398,6 +402,7 @@ export function FlightController({
         offsetX={lowerOffset[0]}
         offsetY={lowerOffset[1]}
         offsetZ={lowerOffset[2]}
+        liveLayerDrag={liveLayerDrag}
         separated={freelySeparated || !paired}
         targetsDisabled={!freelySeparated && paired}
         layerDrag={lowerLayerDrag}

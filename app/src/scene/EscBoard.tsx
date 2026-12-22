@@ -18,6 +18,7 @@ import { MOUNT_HOLES } from "./flight-controller-layout";
 import { ComponentTarget, ComponentVisual } from "./ComponentTarget";
 import { ESC_BATTERY_PADS, ESC_MOTOR_PADS, ESC_OFFSET_Y } from "./esc-layout";
 import type { StackLayerPointerHandlers } from "./FlightController";
+import { useReducedMotion } from "./use-reduced-motion";
 
 function createEscGeometry() {
   const shape = new Shape();
@@ -172,6 +173,7 @@ export function EscBoard({
   offsetX = 0,
   offsetY = 0,
   offsetZ = 0,
+  liveLayerDrag,
   separated = false,
   targetsDisabled = false,
   layerDrag,
@@ -180,6 +182,7 @@ export function EscBoard({
   offsetX?: number;
   offsetY?: number;
   offsetZ?: number;
+  liveLayerDrag?: { current: { layer: "upper" | "lower"; position: Point3 } | null };
   separated?: boolean;
   targetsDisabled?: boolean;
   layerDrag?: StackLayerPointerHandlers;
@@ -187,6 +190,7 @@ export function EscBoard({
   const geometry = useMemo(() => createEscGeometry(), []);
   const texture = useMemo(() => makeEscTexture(config), [config]);
   const boardGroup = useRef<Group>(null);
+  const reducedMotion = useReducedMotion();
   useEffect(() => () => {
     geometry.dispose();
     texture.dispose();
@@ -194,9 +198,15 @@ export function EscBoard({
 
   useFrame((_, delta) => {
     if (!boardGroup.current) return;
-    boardGroup.current.position.x = MathUtils.damp(boardGroup.current.position.x, offsetX, 10, delta);
-    boardGroup.current.position.y = MathUtils.damp(boardGroup.current.position.y, ESC_OFFSET_Y + offsetY, 10, delta);
-    boardGroup.current.position.z = MathUtils.damp(boardGroup.current.position.z, offsetZ, 10, delta);
+    const live = liveLayerDrag?.current;
+    const [x, y, z] = live?.layer === "lower" ? live.position : [offsetX, offsetY, offsetZ];
+    if (reducedMotion) {
+      boardGroup.current.position.set(x, ESC_OFFSET_Y + y, z);
+      return;
+    }
+    boardGroup.current.position.x = MathUtils.damp(boardGroup.current.position.x, x, 10, delta);
+    boardGroup.current.position.y = MathUtils.damp(boardGroup.current.position.y, ESC_OFFSET_Y + y, 10, delta);
+    boardGroup.current.position.z = MathUtils.damp(boardGroup.current.position.z, z, 10, delta);
   });
 
   const mosfets = useMemo(() => {

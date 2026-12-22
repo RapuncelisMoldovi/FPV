@@ -1,8 +1,10 @@
+import { useEffect } from "react";
 import { Eye, EyeOff, X } from "./icons";
 import { Button } from "@ui-sdk/react/button";
 import { getBoardComponent } from "../config/board-components";
 import { useComponentStore } from "../store/component-store";
 import { useStackStore } from "../store/stack-store";
+import { COMPONENT_PANEL_ID, focusBoardComponentPicker, focusComponentPanelIfRequested } from "./component-panel-focus";
 
 export function ComponentPanel() {
   const selectedStackId = useStackStore((state) => state.selectedStackId);
@@ -15,18 +17,53 @@ export function ComponentPanel() {
   const selectedVisible = selected && !hiddenComponentIds.includes(selected.id) ? selected : null;
   const hiddenComponents = hiddenComponentIds.map((id) => getBoardComponent(id, selectedStackId));
 
+  useEffect(() => {
+    if (selectedVisible) focusComponentPanelIfRequested();
+  }, [selectedVisible]);
+
   if (!selectedVisible && hiddenComponents.length === 0) return null;
+
+  const focusAfterVisibilityChange = (preferredHiddenId: string | null) => {
+    requestAnimationFrame(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      const preferred = preferredHiddenId
+        ? document.querySelector<HTMLElement>(`.hidden-component-show[data-component-id="${preferredHiddenId}"]`)
+        : null;
+      const nextHidden = document.querySelector<HTMLElement>(".hidden-component-show");
+      const picker = document.querySelector<HTMLElement>("#board-component-picker .choice-select-trigger");
+      (preferred ?? nextHidden ?? picker ?? document.getElementById("free-assembly-title"))?.focus();
+    });
+  };
+  const closeDescription = () => {
+    selectComponent(null);
+    focusBoardComponentPicker();
+  };
 
   return (
     <div className="component-panels">
       {selectedVisible && (
-        <section className="panel component-panel component-detail-panel" aria-labelledby="component-title" data-component-hidden="false">
+        <section
+          id={COMPONENT_PANEL_ID}
+          tabIndex={-1}
+          className="panel component-panel component-detail-panel"
+          aria-labelledby="component-title"
+          data-component-hidden="false"
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.stopPropagation();
+            closeDescription();
+          }}
+        >
           <div className="component-description-heading">
             <span className="mono-label">{selectedVisible.category}</span>
             <div className="component-card-actions">
               <Button
                 className="component-visibility"
-                onClick={() => toggleComponentVisibility(selectedVisible.id)}
+                onClick={() => {
+                  const hiddenId = selectedVisible.id;
+                  toggleComponentVisibility(hiddenId);
+                  focusAfterVisibilityChange(hiddenId);
+                }}
                 aria-label={`Скрыть компонент: ${selectedVisible.label}`}
                 title="Скрыть компонент со сцены"
               >
@@ -35,7 +72,7 @@ export function ComponentPanel() {
               </Button>
               <Button
                 className="component-close"
-                onClick={() => selectComponent(null)}
+                onClick={closeDescription}
                 aria-label="Закрыть описание компонента"
                 title="Закрыть описание и снять фокус"
               >
@@ -61,7 +98,11 @@ export function ComponentPanel() {
                 <span>{component.label}</span>
                 <Button
                   className="hidden-component-show"
-                  onClick={() => showComponent(component.id)}
+                  data-component-id={component.id}
+                  onClick={() => {
+                    showComponent(component.id);
+                    focusAfterVisibilityChange(null);
+                  }}
                   aria-label={`Показать компонент: ${component.label}`}
                   title="Вернуть компонент на 3D-сцену"
                 >

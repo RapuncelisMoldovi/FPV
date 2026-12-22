@@ -16,3 +16,4 @@ method2_inspect.json
 
 # Local tooling
 .claude/
+.dsh/

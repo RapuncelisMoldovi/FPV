@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { Camera, RotateCcw, Settings2, Undo2, Wrench } from "./icons";
+import { Camera, RotateCcw, Settings2, Undo2, Waves, Wrench } from "./icons";
 import {
   SegmentedControl,
   SegmentedControlIndicator,
@@ -28,6 +28,7 @@ import { useImmersiveWorkspace } from "./use-immersive-workspace";
 import { WiringPanel } from "./WiringPanel";
 import { WorkspaceLoading } from "./WorkspaceLoading";
 import { WorkspaceFullscreenControls } from "./WorkspaceFullscreenControls";
+import { MULTIMETER_PANEL_ID } from "./MultimeterPanel";
 
 const FreeDroneScene = lazy(() => import("../scene/FreeDroneScene").then((module) => ({ default: module.FreeDroneScene })));
 const EquipmentSetup = lazy(() => import("./EquipmentSetup").then((module) => ({ default: module.EquipmentSetup })));
@@ -41,6 +42,7 @@ const SECTION_LABELS: Record<PanelSection, string> = { parts: "Детали", wi
 
 export function FreeAssembly() {
   const [camera, setCamera] = useState<CameraPreset>("ISO");
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const immersiveWorkspaceRef = useRef<HTMLElement>(null);
   const immersiveWorkspace = useImmersiveWorkspace(immersiveWorkspaceRef);
   const selectedStackId = useStackStore((state) => state.selectedStackId);
@@ -62,6 +64,8 @@ export function FreeAssembly() {
   };
 
   const hasProgress = hasAssemblyProgress(assembly);
+  const persistenceNotice = useFreeAssemblyStore((state) => state.persistenceNotice);
+  const dismissPersistenceNotice = useFreeAssemblyStore((state) => state.dismissPersistenceNotice);
 
   useEffect(() => {
     if (configuring) return;
@@ -75,17 +79,32 @@ export function FreeAssembly() {
     return () => window.removeEventListener("keydown", keyDown);
   }, [configuring, undo]);
 
+  useEffect(() => {
+    if (!configuring) headingRef.current?.focus();
+  }, [configuring]);
+
   if (configuring) return <Suspense fallback={<WorkspaceLoading />}><EquipmentSetup /></Suspense>;
 
   return (
-    <main ref={immersiveWorkspaceRef} className={`lesson-layout free-assembly-layout ${immersiveWorkspace.workspaceClassName}`}>
+    <main id="main-content" ref={immersiveWorkspaceRef} className={`lesson-layout free-assembly-layout ${immersiveWorkspace.workspaceClassName}`}>
       <div className="lesson-heading">
           <div>
             <div className="lesson-code">FREE BUILD · ШАГ 2 — РАБОЧИЙ СТОЛ</div>
-            <h1 id="free-assembly-title">Свободная сборка FPV-дрона</h1>
+            <h1 ref={headingRef} id="free-assembly-title" tabIndex={-1}>Свободная сборка FPV-дрона</h1>
           </div>
           <div className="free-heading-actions">
             <span className="prototype-badge" data-mode={mode}><Wrench size={13} /> {ASSEMBLY_MODE_LABELS[mode]} · {stack.brand} · {stack.model}</span>
+            <Button
+              className="secondary-action equipment-edit multimeter-shortcut"
+              onClick={() => {
+                setActiveSection("launch");
+                requestAnimationFrame(() => document.getElementById(MULTIMETER_PANEL_ID)?.focus());
+              }}
+              aria-label="Мультиметр"
+              title="Открыть мультиметр"
+            >
+              <Waves size={15} />
+            </Button>
             <Button
               className="secondary-action equipment-edit"
               onClick={undo}
@@ -117,6 +136,12 @@ export function FreeAssembly() {
             </ConfirmAction>
           </div>
       </div>
+      {persistenceNotice && (
+        <p className="persistence-notice" role="alert">
+          <span>{persistenceNotice}</span>
+          <Button className="secondary-action" onClick={dismissPersistenceNotice}>Понятно</Button>
+        </p>
+      )}
       <section className="workspace" aria-labelledby="free-assembly-title">
         <BuildStageTracker />
         <Suspense fallback={<div className="scene-shell free-drone-scene"><ScenePoster /></div>}>

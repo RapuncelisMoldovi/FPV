@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import type { MeshStandardMaterial } from "three";
 import type { Point3 } from "../config/flight-stacks";
 import { MOTOR_PART_IDS, type MotorPartId } from "../../../features/free-assembly/free-assembly.js";
 import { ESC_MOTOR_PADS, escPointToWorld, fcPointToWorld } from "./esc-layout";
+import { useReducedMotion } from "./use-reduced-motion";
 
 const FC_LED: Point3 = [1.25, 0.12, -1.25];
 const ESC_LED: Point3 = [1.25, 0.1, -1.55];
@@ -13,14 +14,7 @@ const ESC_ARMING_PERIOD = 1.6;
 export function PowerIndicators({ escSignalling, testingMotorId }: { escSignalling: boolean; testingMotorId: MotorPartId | null }) {
   const escMaterial = useRef<MeshStandardMaterial>(null);
   const motorMaterials = useRef<Array<MeshStandardMaterial | null>>([]);
-  const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-
-  useEffect(() => {
-    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const updatePreference = () => setReducedMotion(preference.matches);
-    preference.addEventListener("change", updatePreference);
-    return () => preference.removeEventListener("change", updatePreference);
-  }, []);
+  const reducedMotion = useReducedMotion();
 
   useFrame(({ clock }) => {
     const phase = (clock.elapsedTime % ESC_ARMING_PERIOD) / ESC_ARMING_PERIOD;

@@ -32,4 +32,12 @@ describe("component focus and visibility", () => {
 
     expect(useComponentStore.getState().hiddenComponentIds).toEqual(["usb"]);
   });
+
+  it("selects a hidden component for inspection and makes it visible", () => {
+    useComponentStore.getState().toggleComponentVisibility("mcu");
+    useComponentStore.getState().inspectComponent("mcu");
+
+    expect(useComponentStore.getState().selectedComponentId).toBe("mcu");
+    expect(useComponentStore.getState().hiddenComponentIds).toEqual([]);
+  });
 });

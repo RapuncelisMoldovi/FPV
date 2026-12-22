@@ -5,10 +5,11 @@ import { DRONE_PART_LAYOUT, getInstalledTarget, type DronePartId } from "../../.
 import type { Point3 } from "../config/flight-stacks";
 import { useFreeAssemblyStore } from "../store/free-assembly-store";
 import { DRAG_START_THRESHOLD_PX, type AssemblyDragCallbacks, type AssemblyDragState } from "./use-assembly-drag";
+import { useReducedMotion } from "./use-reduced-motion";
 
 function PartReveal({ children }: { children: ReactNode }) {
   const group = useRef<Group>(null);
-  const reducedMotion = useMemo(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches, []);
+  const reducedMotion = useReducedMotion();
   useFrame((_, delta) => {
     if (!group.current) return;
     if (reducedMotion) {

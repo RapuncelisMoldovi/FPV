@@ -7,6 +7,7 @@ import {
   AlertDialogTitle,
 } from "@ui-sdk/react/alert-dialog";
 import { Button } from "@ui-sdk/react/button";
+import { useNavigate } from "react-router";
 import { TriangleAlert } from "./icons";
 import { isDroneFlightReady } from "../../../features/free-assembly/free-assembly.js";
 import {
@@ -19,7 +20,6 @@ import {
   getTopMistakes,
 } from "../../../features/free-assembly/mistakes.js";
 import { useFreeAssemblyStore } from "../store/free-assembly-store";
-import { useWorkspaceStore } from "../store/workspace-store";
 
 /** Result of a finished build: time, mistakes by kind and what to read up on. */
 export function AssemblySummary() {
@@ -31,7 +31,7 @@ export function AssemblySummary() {
   const lastAttempt = useFreeAssemblyStore((state) => state.lastAttempt);
   const dismissSummary = useFreeAssemblyStore((state) => state.dismissSummary);
   const startAssembly = useFreeAssemblyStore((state) => state.startAssembly);
-  const openQuiz = useWorkspaceStore((state) => state.openQuiz);
+  const navigate = useNavigate();
   const open = timer.finished && !summaryDismissed && isDroneFlightReady(assembly);
   if (!open) return null;
 
@@ -73,7 +73,7 @@ export function AssemblySummary() {
                   <li key={type}>
                     <strong>{MISTAKE_LABELS[type]}</strong>
                     <span>{MISTAKE_EXPLANATIONS[type]}</span>
-                    <Button className="secondary-action" onClick={() => openQuiz([type])} data-quiz-topic={type}>Вопросы по теме</Button>
+                    <Button className="secondary-action" onClick={() => navigate(`/quiz?topics=${type}`)} data-quiz-topic={type}>Вопросы по теме</Button>
                   </li>
                 ))}
               </ol>

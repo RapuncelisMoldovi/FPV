@@ -6,6 +6,7 @@ import {
   completeDroneCheck,
   confirmMotorDirection,
   createFreeAssemblyState,
+  createPowerLeadState,
   desolderXt60,
   DRONE_PART_IDS,
   DRONE_PART_LAYOUT,
@@ -86,11 +87,16 @@ import {
   toggleDronePart,
   toggleDronePower,
   applyProbe,
+  describeVoltageReading,
+  getMultimeterBlockReason,
+  getNominalBatteryVoltage,
   getPowerFault,
   getPowerOnOutcome,
   getProbeBlockReason,
   getXt60LeadContact,
   readProbe,
+  readProbeContinuity,
+  readProbeVoltage,
   reverseMotorDirectionInEsc,
   setCurrentLimiter,
   startMotorTest,
@@ -645,6 +651,35 @@ describe("free drone assembly", () => {
     expect(canPowerDrone(state)).toBe(false);
   });
 
+  it("resets the XT60 connector and the current limiter when the ESC is removed", () => {
+    let state = withAllParts();
+    state = setCurrentLimiter(state, true);
+    expect(state.limiterFitted).toBe(true);
+    expect(state.xt60.connector).toEqual({ positive: true, negative: true });
+    state = setBatteryStrapped(state, false);
+    state = removePart(state, "battery");
+    state = setTopPlateFasteners(state, false);
+    state = removePart(state, "frame.top");
+    state = setStackFasteners(state, false);
+    state = removePart(state, "stack.esc");
+    expect(state.parts["stack.esc"].installed).toBe(false);
+    expect(state.xt60).toEqual(createPowerLeadState());
+    expect(state.limiterFitted).toBe(false);
+    expect(state.solderedWires["xt60:positive"]).toBe(false);
+    expect(state.solderedWires["xt60:negative"]).toBe(false);
+  });
+
+  it("resets the antenna and the balance lead when their parts are removed", () => {
+    let state = withAllParts();
+    expect(state.parts.vtx.antennaInstalled).toBe(true);
+    expect(state.parts.battery.balanceLeadTucked).toBe(true);
+    state = removePart(state, "vtx");
+    expect(state.parts.vtx.antennaInstalled).toBe(false);
+    state = setBatteryStrapped(state, false);
+    state = removePart(state, "battery");
+    expect(state.parts.battery.balanceLeadTucked).toBe(false);
+  });
+
   it("offers three routes per harness and exactly one without a defect", () => {
     for (const id of HARNESS_IDS) {
       expect(HARNESS_ROUTES[id]).toHaveLength(3);
@@ -1097,6 +1132,44 @@ describe("first power-up", () => {
     expect(readProbe(powered, "xt60.positive", "xt60.negative")).toBeNull();
     expect(setCurrentLimiter(powered, false)).toBe(powered);
     expect(getProbeBlockReason(createFreeAssemblyState())?.type).toBeNull();
+  });
+
+  it("measures the power rail as its joints are made", () => {
+    const state = withAllParts();
+    expect(readProbeContinuity(state, "xt60.positive", "esc.positive")).toBe(true);
+    const noEscJoint = { ...state, solderedWires: { ...state.solderedWires, "xt60:positive": false } };
+    expect(readProbeContinuity(noEscJoint, "xt60.positive", "esc.positive")).toBe(false);
+    const noConnector = { ...state, xt60: { ...state.xt60, connector: { ...state.xt60.connector, positive: false } } };
+    expect(readProbeContinuity(noConnector, "xt60.positive", "esc.positive")).toBe(false);
+    const bare = { ...state, xt60: { ...state.xt60, insulated: false } };
+    expect(readProbeContinuity(bare, "xt60.positive", "xt60.negative")).toBe(true);
+    const reversed = { ...state, xt60: { ...state.xt60, reversed: true } };
+    expect(readProbeContinuity(reversed, "xt60.positive", "esc.positive")).toBe(false);
+    expect(readProbeContinuity(reversed, "xt60.positive", "esc.negative")).toBe(true);
+    expect(readProbeContinuity(state, "xt60.positive", "xt60.positive")).toBeNull();
+  });
+
+  it("shows battery voltage only while the battery is connected", () => {
+    const off = withAllParts();
+    const powered = toggleDronePower(completeDroneCheck(completeDroneCheck(off, "polarity"), "continuity"));
+    expect(getNominalBatteryVoltage(4)).toBe(14.8);
+    expect(getNominalBatteryVoltage(6)).toBe(22.2);
+    expect(readProbeVoltage(off, "xt60.positive", "xt60.negative", 6)).toBe(0);
+    expect(readProbeVoltage(powered, "xt60.positive", "xt60.negative", 6)).toBe(22.2);
+    expect(readProbeVoltage(powered, "xt60.positive", "esc.positive", 6)).toBe(0);
+    expect(readProbeVoltage(powered, "xt60.negative", "esc.positive", 4)).toBe(14.8);
+    expect(describeVoltageReading("xt60.positive", "xt60.negative", 22.2)).toContain("22,2 В");
+    expect(readProbeVoltage(powered, "xt60.positive", "xt60.positive", 6)).toBeNull();
+  });
+
+  it("opens the multimeter before the final checks but blocks continuity under power", () => {
+    const state = withAllParts();
+    expect(getMultimeterBlockReason(createFreeAssemblyState(), "continuity")?.type).toBe("order");
+    expect(getMultimeterBlockReason(state, "continuity")).toBeNull();
+    expect(getMultimeterBlockReason(state, "voltage")).toBeNull();
+    const powered = toggleDronePower(completeDroneCheck(completeDroneCheck(state, "polarity"), "continuity"));
+    expect(getMultimeterBlockReason(powered, "continuity")?.type).toBe("power-safety");
+    expect(getMultimeterBlockReason(powered, "voltage")).toBeNull();
   });
 
   it("lays the power harness over bare contacts but not without the connector", () => {

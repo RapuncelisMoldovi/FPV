@@ -23,6 +23,7 @@ import {
 } from "../config/drone-wiring";
 import { useFreeAssemblyStore } from "../store/free-assembly-store";
 import { useStackStore } from "../store/stack-store";
+import { InlineFeedback } from "./InlineFeedback";
 
 const PART_ORDER: SolderablePartId[] = ["motors", "camera", "vtx", "receiver", "capacitor", "xt60"];
 
@@ -202,7 +203,7 @@ export function WiringPanel() {
         <p className="wiring-empty">Выберите конкретный провод, чтобы увидеть его назначение и доступные площадки.</p>
       )}
 
-      {feedback && <p className={`wiring-feedback ${feedback.type}`} role="status">{feedback.text}</p>}
+      <InlineFeedback feedback={feedback} />
 
       {partConnections.length > 0 && (
         <div className="soldered-connections" aria-label={`Припаяно: ${WIRING_PART_LABELS[partId]}`}>

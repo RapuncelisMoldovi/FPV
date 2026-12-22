@@ -16,5 +16,13 @@ export function focusPartCardIfRequested() {
 
 /** Returns focus to the part's entry in the list once its card closes. */
 export function focusPartListEntry(partId: string) {
-  requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-part-id="${partId}"].assembly-part-select`)?.focus());
+  requestAnimationFrame(() => {
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const entry = document.querySelector<HTMLElement>(`[data-part-id="${partId}"].assembly-part-select`);
+    if (entry) {
+      entry.focus();
+      return;
+    }
+    document.getElementById("free-assembly-title")?.focus();
+  });
 }

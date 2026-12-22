@@ -138,23 +138,35 @@ function hasStorage(): boolean {
   return typeof window !== "undefined" && "localStorage" in window;
 }
 
-export function loadSession(): FreeAssemblySession | null {
-  if (!hasStorage()) return null;
+export interface LoadedSession {
+  session: FreeAssemblySession | null;
+  /** A saved session existed but was discarded as unreadable or from another version. */
+  discarded: boolean;
+}
+
+export function loadSession(): LoadedSession {
+  if (!hasStorage()) return { session: null, discarded: false };
   try {
-    const session = parseSession(window.localStorage.getItem(SESSION_STORAGE_KEY));
-    if (!session) window.localStorage.removeItem(SESSION_STORAGE_KEY);
-    return session;
+    const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
+    const session = parseSession(raw);
+    if (raw && !session) {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      return { session: null, discarded: true };
+    }
+    return { session, discarded: false };
   } catch (error) {
     console.warn("Saved assembly could not be read", error);
-    return null;
+    return { session: null, discarded: true };
   }
 }
 
-export function saveSession(session: FreeAssemblySession): void {
-  if (!hasStorage()) return;
+export function saveSession(session: FreeAssemblySession): boolean {
+  if (!hasStorage()) return false;
   try {
     window.localStorage.setItem(SESSION_STORAGE_KEY, serializeSession(session));
+    return true;
   } catch (error) {
     console.warn("Assembly progress could not be saved", error);
+    return false;
   }
 }

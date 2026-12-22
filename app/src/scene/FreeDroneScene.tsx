@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
-import { Html, OrbitControls } from "@react-three/drei";
+import { OrbitControls } from "@react-three/drei";
 import { Eye, EyeOff } from "../components/icons";
 import { Toggle, ToggleIcon } from "@ui-sdk/react/toggle";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
@@ -44,6 +44,7 @@ import { useComponentStore } from "../store/component-store";
 import { useStackStore } from "../store/stack-store";
 import { ComponentPanel } from "../components/ComponentPanel";
 import { PartOperationCard } from "../components/PartOperationCard";
+import { SceneErrorBoundary } from "../components/SceneErrorBoundary";
 import { FlightController } from "./FlightController";
 import {
   CameraModule,
@@ -64,8 +65,9 @@ import { HarnessRouteMarkers, HarnessTies, type HarnessEndpoints } from "./Harne
 import { droneTargetToWorld } from "./esc-layout";
 import { PowerIndicators } from "./PowerIndicators";
 import { ScenePoster } from "./ScenePoster";
+import { SceneHtml } from "./SceneHtml";
 import { SceneTextState } from "./SceneTextState";
-import { PartLabelProjection, PartLabels } from "./PartLabels";
+import { PartLabelProjection, PartLabels, type PartLabelElements } from "./PartLabels";
 import { SolderedLabels } from "./SolderedLabels";
 import { VtxPreview } from "./VtxPreview";
 import { useAssemblyDrag, type AssemblyDragCallbacks, type AssemblyDragState } from "./use-assembly-drag";
@@ -87,6 +89,7 @@ const FEEDBACK_ERROR_MS = 6000;
 interface LayerDragState {
   layer: StackLayer;
   startPosition: Point3;
+  position: Point3;
   offsetX: number;
   offsetZ: number;
   planeY: number;
@@ -146,6 +149,22 @@ function ReadyFrame({ onReady }: { onReady: () => void }) {
   return null;
 }
 
+function SceneContextWatcher({ onContextLostChange }: { onContextLostChange: (lost: boolean) => void }) {
+  const gl = useThree((state) => state.gl);
+  useEffect(() => {
+    const canvas = gl.domElement;
+    const lost = () => onContextLostChange(true);
+    const restored = () => onContextLostChange(false);
+    canvas.addEventListener("webglcontextlost", lost);
+    canvas.addEventListener("webglcontextrestored", restored);
+    return () => {
+      canvas.removeEventListener("webglcontextlost", lost);
+      canvas.removeEventListener("webglcontextrestored", restored);
+    };
+  }, [gl, onContextLostChange]);
+  return null;
+}
+
 function SolderJoint({ position, radius = 0.065 }: { position: Point3; radius?: number }) {
   return (
     <mesh position={position} scale={[1, 0.58, 1]} castShadow>
@@ -179,25 +198,30 @@ function SingleWire({
   /** Point of the harness route the wire is laid through. */
   via?: Point3;
 }) {
+  const [fromX, fromY, fromZ] = from;
+  const [toX, toY, toZ] = to;
+  const viaX = via?.[0];
+  const viaY = via?.[1];
+  const viaZ = via?.[2];
   const geometry = useMemo(() => {
-    if (via) {
+    if (viaX !== undefined && viaY !== undefined && viaZ !== undefined) {
       return new TubeGeometry(new CatmullRomCurve3([
-        new Vector3(...from),
-        new Vector3(...via),
-        new Vector3(to[0], to[1] + 0.05, to[2]),
-        new Vector3(...to),
+        new Vector3(fromX, fromY, fromZ),
+        new Vector3(viaX, viaY, viaZ),
+        new Vector3(toX, toY + 0.05, toZ),
+        new Vector3(toX, toY, toZ),
       ]), 26, radius, 8, false);
     }
     const effectiveLift = routed ? Math.min(lift, 0.035) : lift;
-    const midpoint = new Vector3((from[0] + to[0]) / 2, Math.max(from[1], to[1]) + effectiveLift, (from[2] + to[2]) / 2);
+    const midpoint = new Vector3((fromX + toX) / 2, Math.max(fromY, toY) + effectiveLift, (fromZ + toZ) / 2);
     return new TubeGeometry(new CatmullRomCurve3([
-      new Vector3(...from),
-      new Vector3(from[0] * 0.65 + to[0] * 0.35, Math.max(from[1], to[1]) + effectiveLift * 0.75, from[2] * 0.65 + to[2] * 0.35),
+      new Vector3(fromX, fromY, fromZ),
+      new Vector3(fromX * 0.65 + toX * 0.35, Math.max(fromY, toY) + effectiveLift * 0.75, fromZ * 0.65 + toZ * 0.35),
       midpoint,
-      new Vector3(to[0], to[1] + Math.min(0.1, effectiveLift * 0.4), to[2]),
-      new Vector3(...to),
+      new Vector3(toX, toY + Math.min(0.1, effectiveLift * 0.4), toZ),
+      new Vector3(toX, toY, toZ),
     ]), 22, radius, 8, false);
-  }, [from, to, via, radius, lift, routed]);
+  }, [fromX, fromY, fromZ, toX, toY, toZ, viaX, viaY, viaZ, radius, lift, routed]);
   useEffect(() => () => geometry.dispose(), [geometry]);
   return (
     <group>
@@ -380,7 +404,7 @@ function WiringTargets() {
         );
       })}
       {hovered && hoveredPoint && (
-        <Html
+        <SceneHtml
           position={[hoveredPoint[0], hovered.board === "esc" ? LOWER_PAD_MARKER_Y + 0.16 : hoveredPoint[1] + 0.22, hoveredPoint[2]]}
           center
           zIndexRange={[5, 0]}
@@ -388,7 +412,7 @@ function WiringTargets() {
           style={{ pointerEvents: "none" }}
         >
           <span>{getDroneTargetLabel(hovered)}</span>
-        </Html>
+        </SceneHtml>
       )}
     </group>
   );
@@ -629,6 +653,7 @@ function LayerDragEvents({ active, dragRef, callbacks }: { active: boolean; drag
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", cancel);
+      callbacksRef.current.onCancel();
     };
   }, [active, camera, dragRef, gl]);
   return null;
@@ -684,6 +709,7 @@ interface DroneModelProps {
   drag: AssemblyDragState | null;
   dragRef: { current: AssemblyDragState | null };
   layerDrag: LayerDragState | null;
+  layerDragRef: { current: LayerDragState | null };
   callbacks: AssemblyDragCallbacks;
   layerCallbacks: LayerDragCallbacks;
   onHarnessDragChange: (id: HarnessId | null) => void;
@@ -700,7 +726,7 @@ function hiddenBySolderView(id: DronePartId, installed: boolean, active: boolean
 }
 
 /** The whole drone; memoized so hover and messages in the scene shell do not re-render every part. */
-const DroneModel = memo(function DroneModel({ drag, dragRef, layerDrag, callbacks, layerCallbacks, onHarnessDragChange, onHarnessHoverChange }: DroneModelProps) {
+const DroneModel = memo(function DroneModel({ drag, dragRef, layerDrag, layerDragRef, callbacks, layerCallbacks, onHarnessDragChange, onHarnessHoverChange }: DroneModelProps) {
   const assembly = useFreeAssemblyStore((state) => state.assembly);
   const stackLayers = useFreeAssemblyStore((state) => state.stackLayers);
   const selectedWireId = useFreeAssemblyStore((state) => state.selectedWireId);
@@ -752,6 +778,7 @@ const DroneModel = memo(function DroneModel({ drag, dragRef, layerDrag, callback
           scale={FREE_STACK_SCALE}
           upperOffset={stackLayers.upper}
           lowerOffset={esc.installed ? stackLayers.lower : [0, 0, 0]}
+          liveLayerDrag={layerDragRef}
           lowerLayerDrag={layerInteractionEnabled ? layerHandlers("lower") : undefined}
         />
       </AssemblyObject>
@@ -762,6 +789,7 @@ const DroneModel = memo(function DroneModel({ drag, dragRef, layerDrag, callback
           scale={FREE_STACK_SCALE}
           upperOffset={fc.installed ? stackLayers.upper : [0, 0, 0]}
           lowerOffset={stackLayers.lower}
+          liveLayerDrag={layerDragRef}
           componentsDisabled={wiringActive}
           layerDrag={layerInteractionEnabled ? layerHandlers("upper") : undefined}
         />
@@ -783,13 +811,13 @@ const DroneModel = memo(function DroneModel({ drag, dragRef, layerDrag, callback
       {esc.installed && (!solderView || wiringPartId === "xt60") && <Xt60Plug />}
       {movingPart && !isPropellerPartId(movingPart) && !isExam && <AssemblyDropTarget id={movingPart} />}
       {movingPart && isPropellerPartId(movingPart) && <PropellerMounts showSpin={!isExam} />}
-      <PartLabelProjection drag={drag} />
     </group>
   );
 });
 
 export function FreeDroneScene({ camera }: { camera: CameraPreset }) {
   const [ready, setReady] = useState(false);
+  const [contextLost, setContextLost] = useState(false);
   const [layerDrag, setLayerDrag] = useState<LayerDragState | null>(null);
   const [hoveredLayer, setHoveredLayer] = useState<StackLayer | null>(null);
   const [harnessDrag, setHarnessDrag] = useState<HarnessId | null>(null);
@@ -804,6 +832,11 @@ export function FreeDroneScene({ camera }: { camera: CameraPreset }) {
   const wiringBenchReady = useFreeAssemblyStore((state) => state.activeSection === "wiring" && isStackInstalled(state.assembly) && areStackLayersDocked(state.stackLayers));
   const toggleSolderFocus = useFreeAssemblyStore((state) => state.toggleSolderFocus);
   const layerDragRef = useRef<LayerDragState | null>(null);
+  const partLabelElements = useRef<PartLabelElements>({ selected: null, hovered: null });
+  const setPartLabelElement = useCallback((selected: boolean, element: HTMLSpanElement | null) => {
+    partLabelElements.current[selected ? "selected" : "hovered"] = element;
+  }, []);
+  const getPartLabelElement = useCallback((selected: boolean) => partLabelElements.current[selected ? "selected" : "hovered"], []);
   const assembly = useFreeAssemblyStore((state) => state.assembly);
   const assemblyFeedback = useFreeAssemblyStore((state) => state.assemblyFeedback);
   useEffect(() => {
@@ -831,6 +864,7 @@ export function FreeDroneScene({ camera }: { camera: CameraPreset }) {
     updateLayerDrag({
       layer,
       startPosition,
+      position: startPosition,
       offsetX: startPosition[0] - pointer.x / FREE_STACK_SCALE,
       offsetZ: startPosition[2] - pointer.z / FREE_STACK_SCALE,
       planeY,
@@ -840,19 +874,21 @@ export function FreeDroneScene({ camera }: { camera: CameraPreset }) {
   const moveLayerDrag = useCallback((point: { x: number; z: number }) => {
     const current = layerDragRef.current;
     if (!current) return;
-    setStackLayerPosition(current.layer, [
+    const position: Point3 = [
       MathUtils.clamp(point.x / FREE_STACK_SCALE + current.offsetX, -ASSEMBLY_TABLE_BOUNDS.x / FREE_STACK_SCALE, ASSEMBLY_TABLE_BOUNDS.x / FREE_STACK_SCALE),
       current.startPosition[1],
       MathUtils.clamp(point.z / FREE_STACK_SCALE + current.offsetZ, -ASSEMBLY_TABLE_BOUNDS.z / FREE_STACK_SCALE, ASSEMBLY_TABLE_BOUNDS.z / FREE_STACK_SCALE),
-    ]);
-  }, [setStackLayerPosition]);
+    ];
+    layerDragRef.current = { ...current, position };
+  }, []);
   const endLayerDrag = useCallback(() => {
     const current = layerDragRef.current;
     if (!current) return;
-    const position = useFreeAssemblyStore.getState().stackLayers[current.layer];
-    if (Math.hypot(position[0], position[2]) < 0.32 && Math.abs(position[1]) < 0.12) {
-      setStackLayerPosition(current.layer, [0, 0, 0]);
-    }
+    const position = current.position;
+    const finalPosition: Point3 = Math.hypot(position[0], position[2]) < 0.32 && Math.abs(position[1]) < 0.12
+      ? [0, 0, 0]
+      : position;
+    setStackLayerPosition(current.layer, finalPosition);
     endHistoryGroup();
     updateLayerDrag(null);
     document.body.style.cursor = "default";
@@ -888,9 +924,10 @@ export function FreeDroneScene({ camera }: { camera: CameraPreset }) {
   }), [beginLayerDrag, moveLayerDrag, endLayerDrag, cancelLayerDrag]);
 
   return (
-    <div
+    <section
       className="scene-shell free-drone-scene"
       aria-label="Интерактивная 3D-сцена свободной сборки FPV-дрона"
+      aria-describedby="scene-help"
       data-dragging-part={drag?.id ?? ""}
       data-drag-offset-x={drag?.offsetX ?? ""}
       data-drag-offset-z={drag?.offsetZ ?? ""}
@@ -906,28 +943,36 @@ export function FreeDroneScene({ camera }: { camera: CameraPreset }) {
       data-stack-lower={stackLayers.lower.join(",")}
     >
       <ScenePoster ready={ready} />
-      <Canvas
-        shadows
-        dpr={[1, 1.5]}
-        camera={{ position: FREE_CAMERAS.ISO.position, fov: 43, near: 0.1, far: 80 }}
-        gl={{ antialias: true, powerPreference: "high-performance" }}
-        fallback={<div className="scene-fallback">3D недоступно. Для сборки со столом нужен WebGL.</div>}
-      >
-        <color attach="background" args={["#0e1514"]} />
-        <fog attach="fog" args={["#0e1514", 19, 34]} />
-        <ambientLight intensity={1.25} />
-        <directionalLight position={[5, 9, 6]} intensity={2.5} castShadow />
-        <directionalLight position={[-5, 4, -4]} intensity={0.8} color="#8fb9a8" />
-        <FreeCameraRig preset={camera} dragging={drag !== null || layerDrag !== null || hoveredLayer !== null || harnessDrag !== null} />
-        <ReadyFrame onReady={() => setReady(true)} />
-        <SceneTextState />
-        <mesh receiveShadow position={[0, -0.18, 0]}><boxGeometry args={[17, 0.3, 14]} /><meshStandardMaterial color="#151d1c" roughness={0.86} /></mesh>
-        <gridHelper args={[17, 34, "#31433d", "#202c28"]} position={[0, -0.02, 0]} />
-        <DroneModel drag={drag} dragRef={dragRef} layerDrag={layerDrag} callbacks={callbacks} layerCallbacks={layerCallbacks} onHarnessDragChange={setHarnessDrag} onHarnessHoverChange={setHarnessHover} />
-        <AssemblyDragEvents active={drag !== null} dragRef={dragRef} callbacks={callbacks} />
-        <LayerDragEvents active={layerDrag !== null} dragRef={layerDragRef} callbacks={layerCallbacks} />
-      </Canvas>
-      <PartLabels />
+      <SceneErrorBoundary>
+        <Canvas
+          shadows
+          dpr={[1, 1.5]}
+          camera={{ position: FREE_CAMERAS.ISO.position, fov: 43, near: 0.1, far: 80 }}
+          gl={{ antialias: true, powerPreference: "high-performance" }}
+        >
+          <color attach="background" args={["#0e1514"]} />
+          <fog attach="fog" args={["#0e1514", 19, 34]} />
+          <ambientLight intensity={1.25} />
+          <directionalLight position={[5, 9, 6]} intensity={2.5} castShadow />
+          <directionalLight position={[-5, 4, -4]} intensity={0.8} color="#8fb9a8" />
+          <FreeCameraRig preset={camera} dragging={drag !== null || layerDrag !== null || hoveredLayer !== null || harnessDrag !== null} />
+          <ReadyFrame onReady={() => setReady(true)} />
+          <SceneTextState />
+          <SceneContextWatcher onContextLostChange={setContextLost} />
+          <mesh receiveShadow position={[0, -0.18, 0]}><boxGeometry args={[17, 0.3, 14]} /><meshStandardMaterial color="#151d1c" roughness={0.86} /></mesh>
+          <gridHelper args={[17, 34, "#31433d", "#202c28"]} position={[0, -0.02, 0]} />
+          <DroneModel drag={drag} dragRef={dragRef} layerDrag={layerDrag} layerDragRef={layerDragRef} callbacks={callbacks} layerCallbacks={layerCallbacks} onHarnessDragChange={setHarnessDrag} onHarnessHoverChange={setHarnessHover} />
+          <PartLabelProjection drag={drag} getElement={getPartLabelElement} />
+          <AssemblyDragEvents active={drag !== null} dragRef={dragRef} callbacks={callbacks} />
+          <LayerDragEvents active={layerDrag !== null} dragRef={layerDragRef} callbacks={layerCallbacks} />
+        </Canvas>
+      </SceneErrorBoundary>
+      {contextLost && (
+        <div className="scene-context-loss" role="status" aria-live="assertive">
+          WebGL-контекст потерян. Сцена восстановится автоматически, когда браузер вернёт графический контекст.
+        </div>
+      )}
+      <PartLabels setElement={setPartLabelElement} />
       <ComponentPanel />
       <PartOperationCard />
       {assembly.poweredOn && <VtxPreview />}
@@ -970,7 +1015,7 @@ export function FreeDroneScene({ camera }: { camera: CameraPreset }) {
         <span className="readout-dot" />
         СВОБОДНАЯ СБОРКА · {installedCount}/{DRONE_PART_IDS.length} · {assembly.poweredOn ? "POWER ON" : "POWER OFF"}
       </div>
-      <div className="scene-help" aria-live="polite">
+      <div id="scene-help" className="scene-help" aria-live="polite">
         {drag?.moved
           ? `Перенесите «${DRONE_PART_LABELS[drag.id]}» на подсвеченное место · Esc — отмена`
           : layerDrag
@@ -983,6 +1028,6 @@ export function FreeDroneScene({ camera }: { camera: CameraPreset }) {
                   ? "Лишние детали скрыты. Наведите на площадку, чтобы прочитать маркировку, и кликните её."
                   : "Перетаскивайте детали на дрон · платы FC и ESC свободно перемещайте по столу · возле стыка они зафиксируются"}
       </div>
-    </div>
+    </section>
   );
 }

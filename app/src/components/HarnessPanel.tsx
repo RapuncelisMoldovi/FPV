@@ -11,6 +11,7 @@ import {
 } from "../../../features/free-assembly/free-assembly.js";
 import { describeBlockReason } from "../../../features/free-assembly/mistakes.js";
 import { useFreeAssemblyStore } from "../store/free-assembly-store";
+import { InlineFeedback } from "./InlineFeedback";
 
 /** Lays every wire bundle along a route and fixes it with a tie before the frame is closed. */
 export function HarnessPanel() {
@@ -87,7 +88,7 @@ export function HarnessPanel() {
         </div>
       )}
 
-      {feedback && <p className={`wiring-feedback ${feedback.type}`} role="status">{feedback.text}</p>}
+      <InlineFeedback feedback={feedback} />
     </section>
   );
 }

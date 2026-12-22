@@ -723,7 +723,15 @@ export function setDronePartInstalled(state: FreeAssemblyState, id: DronePartId,
   if (!installed) {
     for (const partId of removed) {
       const part = state.parts[partId];
-      parts[partId] = { ...part, installed: false, locked: false, ...(part.threadlockerApplied ? { threadlockerApplied: false } : {}), ...(part.mountId ? { mountId: null } : {}) };
+      parts[partId] = {
+        ...part,
+        installed: false,
+        locked: false,
+        ...(part.threadlockerApplied ? { threadlockerApplied: false } : {}),
+        ...(part.mountId ? { mountId: null } : {}),
+        ...(part.antennaInstalled ? { antennaInstalled: false } : {}),
+        ...(part.balanceLeadTucked ? { balanceLeadTucked: false } : {}),
+      };
     }
     for (const wireId of DRONE_WIRE_IDS) {
       const owner = getWireOwnerPart(wireId);
@@ -736,12 +744,12 @@ export function setDronePartInstalled(state: FreeAssemblyState, id: DronePartId,
     parts,
     solderedWires,
     harnesses: state.harnesses,
-    xt60: state.xt60,
+    xt60: !installed && removed.has("stack.esc") ? createPowerLeadState() : state.xt60,
     capacitorInsulated: state.capacitorInsulated && CAPACITOR_WIRE_IDS.every((wireId) => solderedWires[wireId]),
     flightChecks: createFlightChecks(),
     polarityChecked: false,
     continuityChecked: false,
-    limiterFitted: state.limiterFitted,
+    limiterFitted: isPropellerPartId(id) ? state.limiterFitted : false,
     motorDirections: state.motorDirections,
     powerTested: isPropellerPartId(id) ? state.powerTested : false,
     motorDirectionChecks: isPropellerPartId(id) ? state.motorDirectionChecks : createMotorDirectionChecks(),
@@ -1390,6 +1398,12 @@ export function getPowerFault(state: FreeAssemblyState): PowerFault | null {
 
 export const PROBE_POINTS = ["xt60.positive", "xt60.negative", "esc.positive", "esc.negative"] as const;
 export type ProbePoint = (typeof PROBE_POINTS)[number];
+export const PROBE_MODES = ["continuity", "voltage"] as const;
+export type ProbeMode = (typeof PROBE_MODES)[number];
+export const PROBE_MODE_LABELS: Record<ProbeMode, string> = {
+  continuity: "Прозвонка",
+  voltage: "Напряжение",
+};
 export const PROBE_POINT_LABELS: Record<ProbePoint, string> = {
   "xt60.positive": "Разъём XT60: контакт «+»",
   "xt60.negative": "Разъём XT60: контакт «−»",
@@ -1426,6 +1440,17 @@ export function getProbeBlockReason(state: FreeAssemblyState): BlockReason | nul
   return null;
 }
 
+/** The multimeter works before the drone is ready, but only after the power stage exists. */
+export function getMultimeterBlockReason(state: FreeAssemblyState, mode: ProbeMode): BlockReason | null {
+  if (!state.parts["stack.esc"].installed) {
+    return blockReason("order", "Плата ESC не установлена.", "Силовые площадки и жгут XT60 ещё не смонтированы: измерять нечего.", "Сначала установите плату ESC.");
+  }
+  if (mode === "continuity" && state.poweredOn) {
+    return blockReason("power-safety", "Аккумулятор подключён.", "Прозвонка под напряжением не имеет смысла, а прибор может выйти из строя.", "Отключите аккумулятор или переключите мультиметр в режим напряжения.");
+  }
+  return null;
+}
+
 const probeSide = (point: ProbePoint) => point.split(".")[0];
 const probeSign = (point: ProbePoint) => point.split(".")[1] as Polarity;
 
@@ -1457,6 +1482,55 @@ export function readProbe(state: FreeAssemblyState, a: ProbePoint, b: ProbePoint
   if (probeSide(a) === probeSide(b)) return { beep, check: "continuity", passed: !beep, fault: beep ? shortFault(a, b) : null };
   if (probeSign(a) === probeSign(b)) return { beep, check: "polarity", passed: beep, fault: beep ? null : reversedFault(a, b, beep) };
   return { beep, check: null, passed: false, fault: beep ? (short ? shortFault(a, b) : reversedFault(a, b, beep)) : null };
+}
+
+/**
+ * Continuity of the power rail at the current assembly state. The meter works before the drone is ready:
+ * points are connected only when the wire is soldered at the ESC pad and its XT60 contact is soldered too.
+ */
+export function readProbeContinuity(state: FreeAssemblyState, a: ProbePoint, b: ProbePoint): boolean | null {
+  if (a === b) return null;
+  const parent = new Map<string, string>();
+  const find = (id: string): string => {
+    const owner = parent.get(id);
+    if (!owner) {
+      parent.set(id, id);
+      return id;
+    }
+    if (owner === id) return id;
+    const root = find(owner);
+    parent.set(id, root);
+    return root;
+  };
+  const union = (left: string, right: string) => {
+    const aRoot = find(left);
+    const bRoot = find(right);
+    if (aRoot !== bRoot) parent.set(aRoot, bRoot);
+  };
+  for (const lead of POLARITIES) {
+    const contact = getXt60LeadContact(state, lead);
+    if (contact) union(`lead.${lead}`, `xt60.${contact}`);
+    if (state.solderedWires[`xt60:${lead}`]) union(`esc.${lead}`, `lead.${lead}`);
+  }
+  if (getPowerFault(state) === "short") union("xt60.positive", "xt60.negative");
+  return find(a) === find(b);
+}
+
+/** Nominal voltage of the selected battery pack in the multimeter display. */
+export function getNominalBatteryVoltage(batteryCells: number): number {
+  return Math.round(batteryCells * 3.7 * 10) / 10;
+}
+
+/** DC voltage between probe points. The battery is connected only while the bench test says it is. */
+export function readProbeVoltage(state: FreeAssemblyState, a: ProbePoint, b: ProbePoint, batteryCells: number): number | null {
+  if (a === b) return null;
+  if (!state.poweredOn) return 0;
+  return probeSign(a) === probeSign(b) ? 0 : getNominalBatteryVoltage(batteryCells);
+}
+
+export function describeVoltageReading(a: ProbePoint, b: ProbePoint, volts: number): string {
+  const value = Number.isInteger(volts) ? String(volts) : volts.toFixed(1).replace(".", ",");
+  return `Мультиметр показывает ${value} В между ${PROBE_POINT_PHRASES[a]} и ${PROBE_POINT_PHRASES[b]}.`;
 }
 
 /** Probes two points; a reading that settles a check in the drone's favour completes that check. */

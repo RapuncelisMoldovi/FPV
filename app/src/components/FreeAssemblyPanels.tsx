@@ -18,7 +18,6 @@ import {
   ShieldCheck,
   TriangleAlert,
   Video,
-  Waves,
   Wrench,
 } from "./icons";
 import { useState, type ComponentType } from "react";
@@ -29,15 +28,12 @@ import { Listbox, ListboxItem, ListboxItemIndicator } from "@ui-sdk/react/listbo
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Toggle, ToggleIcon } from "@ui-sdk/react/toggle";
 import { ChoiceSelect } from "./choice-select";
-import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import {
   DRONE_PART_IDS,
   FLIGHT_CHECK_IDS,
   FRAME_PART_IDS,
   MOTOR_PART_IDS,
   PROPELLER_PART_IDS,
-  PROBE_POINTS,
-  PROBE_POINT_LABELS,
   PROPELLER_SPIN,
   SPIN_LABELS,
   STACK_PART_IDS,
@@ -57,19 +53,23 @@ import {
   isReadyForBenchPower,
   isPropellerPartId,
   isStackInstalled,
+  isStackSecured,
   type BuildStageId,
   type DronePartId,
   type FlightCheckId,
   type PartStatus,
-  type ProbePoint,
 } from "../../../features/free-assembly/free-assembly.js";
 import { describeBlockReason } from "../../../features/free-assembly/mistakes.js";
 import { getEquipmentCompatibilityReason, getEquipmentOption } from "../config/drone-equipment";
+import { getBoardComponents, type BoardComponentId } from "../config/board-components";
 import { getFlightStack } from "../config/flight-stacks";
 import { getOperationContext, useFreeAssemblyStore, type PanelSection } from "../store/free-assembly-store";
 import { requestPartCardFocus } from "./part-card-focus";
 import { MotorTestPanel } from "./MotorTestPanel";
 import { useStackStore } from "../store/stack-store";
+import { MultimeterPanel } from "./MultimeterPanel";
+import { useComponentStore } from "../store/component-store";
+import { requestComponentPanelFocus } from "./component-panel-focus";
 
 const PART_CONTENT: Record<DronePartId, { label: string; description: string; icon: ComponentType<{ size?: number }> }> = {
   "frame.bottom": { label: "Нижняя пластина", description: "Основание рамы и крепление остальных элементов", icon: Box },
@@ -107,6 +107,70 @@ const PART_GROUPS: Array<{ label: string; ids: readonly DronePartId[] }> = [
   { label: "Пропеллеры", ids: PROPELLER_PART_IDS },
 ];
 
+function StackLayersControl() {
+  const assembly = useFreeAssemblyStore((state) => state.assembly);
+  const stackLayers = useFreeAssemblyStore((state) => state.stackLayers);
+  const separateStackLayers = useFreeAssemblyStore((state) => state.separateStackLayers);
+  const dockStackLayers = useFreeAssemblyStore((state) => state.dockStackLayers);
+  const installed = isStackInstalled(assembly);
+  const secured = isStackSecured(assembly);
+  const separated = [...stackLayers.upper, ...stackLayers.lower].some((value) => value !== 0);
+  if (!installed) return null;
+  const hint = separated
+    ? "Платы разведены для осмотра. Состыкуйте их перед креплением, пайкой и проверками."
+    : secured
+      ? "Сначала снимите крепёж стека в карточке полётного контроллера."
+      : "Платы можно развести, чтобы осмотреть компоненты и проводку между ними.";
+  return (
+    <div className="stack-layers-control" role="group" aria-label="Слои стека" data-stack-layers={separated ? "separated" : "docked"}>
+      <div className="stack-layers-control-heading">
+        <strong>Платы стека</strong>
+        <span className="stack-layers-status">{separated ? "Разведены" : "Состыкованы"}</span>
+      </div>
+      <p aria-live="polite">{hint}</p>
+      <Button
+        className="secondary-action stack-layers-toggle"
+        onClick={separated ? dockStackLayers : separateStackLayers}
+        disabled={!separated && secured}
+      >
+        {separated ? "Состыковать платы" : "Развести платы"}
+      </Button>
+    </div>
+  );
+}
+
+function BoardComponentPicker() {
+  const selectedStackId = useStackStore((state) => state.selectedStackId);
+  const selectedComponentId = useComponentStore((state) => state.selectedComponentId);
+  const hiddenComponentIds = useComponentStore((state) => state.hiddenComponentIds);
+  const selectComponent = useComponentStore((state) => state.selectComponent);
+  const inspectComponent = useComponentStore((state) => state.inspectComponent);
+  const components = getBoardComponents(selectedStackId);
+  const value = selectedComponentId && !hiddenComponentIds.includes(selectedComponentId) ? selectedComponentId : "";
+  return (
+    <div className="board-component-picker" id="board-component-picker">
+      <span className="board-picker-label">Осмотр компонентов платы</span>
+      <ChoiceSelect
+        label="Осмотр компонентов платы"
+        value={value}
+        onValueChange={(next) => {
+          if (!next) {
+            selectComponent(null);
+            return;
+          }
+          inspectComponent(next as BoardComponentId);
+          requestComponentPanelFocus();
+        }}
+        options={[
+          { value: "", label: "Не выбран" },
+          ...components.map((component) => ({ value: component.id, label: `${component.label} · ${component.category}` })),
+        ]}
+      />
+      <p>Выберите компонент, чтобы прочитать его назначение. Описание откроется поверх сцены и будет доступно с клавиатуры.</p>
+    </div>
+  );
+}
+
 const FLIGHT_CHECK_CONTENT: Record<FlightCheckId, { label: string; description: string; icon: ComponentType<{ size?: number }> }> = {
   propellers: { label: "Винты и гайки", description: "Направление CW/CCW сверено, гайки затянуты, лопасти не задевают раму и провода", icon: Fan },
   battery: { label: "Аккумулятор и провода", description: "Ремешок затянут, провода вне плоскости винтов", icon: Battery },
@@ -134,7 +198,14 @@ export function NextStepHint() {
       <Lightbulb size={14} aria-hidden="true" />
       <span aria-live="polite"><strong>Следующий рекомендуемый шаг:</strong> {text}.</span>
       {target && (
-        <Button className="next-step-show" onClick={showRecommendedStep} title="Открыть место, где выполняется этот шаг">
+        <Button
+          className="next-step-show"
+          onClick={() => {
+            if (target.kind === "part") requestPartCardFocus();
+            showRecommendedStep();
+          }}
+          title="Открыть место, где выполняется этот шаг"
+        >
           Показать
         </Button>
       )}
@@ -163,19 +234,12 @@ export function BuildStageTracker() {
   const stages = getBuildStages(assembly, getOperationContext(stackLayers));
   const current = getCurrentBuildStage(stages);
   return (
-    <SegmentedControl
-      className="stage-tracker"
-      aria-label="Этапы сборки"
-      value={current}
-      // The marker follows build progress, not the press: a press only opens the stage's panel section.
-      onValueChange={(_next, details) => details.cancel()}
-    >
-      <SegmentedControlIndicator />
+    <div className="stage-tracker" role="group" aria-label="Этапы сборки">
       {stages.map((stage, index) => (
-        <SegmentedControlItem
+        <button
           key={stage.id}
-          value={stage.id}
-          className={stage.complete ? "complete" : undefined}
+          type="button"
+          className={stage.complete ? "stage-item complete" : "stage-item"}
           onClick={() => setActiveSection(STAGE_SECTIONS[stage.id])}
           aria-current={stage.id === current ? "step" : undefined}
           aria-label={isExam
@@ -191,9 +255,9 @@ export function BuildStageTracker() {
             <span className="stage-label">{stage.label}</span>
           </span>
           {!isExam && <small>{stage.done}/{stage.total}</small>}
-        </SegmentedControlItem>
+        </button>
       ))}
-    </SegmentedControl>
+    </div>
   );
 }
 
@@ -229,6 +293,7 @@ export function FreePartsPanel() {
         </div>
         <CollapsiblePanel id="free-parts-content" className="free-parts-content">
           <p className="free-panel-intro">Перетащите деталь на дрон или нажмите на неё и выберите «Установить на дрон» в карточке. Там же её операции, замок от случайного снятия и демонтаж.</p>
+          <StackLayersControl />
           <Accordion
             multiple
             className="assembly-part-list"
@@ -329,6 +394,7 @@ export function FreePartsPanel() {
               );
             })}
           </Accordion>
+          <BoardComponentPicker />
         </CollapsiblePanel>
       </Collapsible>
     </section>
@@ -338,10 +404,7 @@ export function FreePartsPanel() {
 export function PreflightPanel() {
   const assembly = useFreeAssemblyStore((state) => state.assembly);
   const stackLayers = useFreeAssemblyStore((state) => state.stackLayers);
-  const probe = useFreeAssemblyStore((state) => state.probe);
-  const probeFeedback = useFreeAssemblyStore((state) => state.probeFeedback);
   const toggleCurrentLimiter = useFreeAssemblyStore((state) => state.toggleCurrentLimiter);
-  const [probePoints, setProbePoints] = useState<{ red: ProbePoint | ""; black: ProbePoint | "" }>({ red: "", black: "" });
   const toggleFlightCheck = useFreeAssemblyStore((state) => state.toggleFlightCheck);
   const togglePower = useFreeAssemblyStore((state) => state.togglePower);
   const mode = useFreeAssemblyStore((state) => state.mode);
@@ -360,12 +423,6 @@ export function PreflightPanel() {
   const ready = stackDocked && canPowerDrone(assembly);
   /** Assembled and closed: the rail can be probed and the battery connected, whatever that leads to. */
   const benchReady = stackDocked && isReadyForBenchPower(assembly);
-  const canProbe = benchReady && !assembly.poweredOn;
-  const reading = probeFeedback?.assembly === assembly ? probeFeedback : null;
-  const probeOptions = (placeholder: string) => [
-    { value: "", label: placeholder },
-    ...PROBE_POINTS.map((point) => ({ value: point, label: PROBE_POINT_LABELS[point] })),
-  ];
   const flightReady = isDroneFlightReady(assembly);
   const flightCheckCount = FLIGHT_CHECK_IDS.filter((id) => assembly.flightChecks[id]).length;
   const checklistVisible = propellersSecured && assembly.powerTested && !assembly.poweredOn && !assembly.limiterFitted;
@@ -419,49 +476,25 @@ export function PreflightPanel() {
             </span>
             {assembly.continuityChecked && <Check size={17} />}
           </div>
-          <div className="multimeter" role="group" aria-label="Мультиметр: прозвонка" data-can-probe={canProbe}>
-            <span className="wire-step-label">Мультиметр · режим прозвонки</span>
-            <ChoiceSelect
-              label="Красный щуп"
-              value={probePoints.red}
-              onValueChange={(next) => setProbePoints({ ...probePoints, red: next as ProbePoint | "" })}
-              disabled={!canProbe}
-              options={probeOptions("Красный щуп")}
-            />
-            <ChoiceSelect
-              label="Чёрный щуп"
-              value={probePoints.black}
-              onValueChange={(next) => setProbePoints({ ...probePoints, black: next as ProbePoint | "" })}
-              disabled={!canProbe}
-              options={probeOptions("Чёрный щуп")}
-            />
-            <Button
-              className="secondary-action multimeter-probe"
-              onClick={() => { if (probePoints.red && probePoints.black) probe(probePoints.red, probePoints.black); }}
-              disabled={!canProbe || !probePoints.red || !probePoints.black}
-              data-probe
-            >
-              <Waves size={17} />
-              <span>Прозвонить</span>
-            </Button>
-            {reading && <p className={`wiring-feedback ${reading.type}`} role="status" data-probe-reading={reading.type}>{reading.text}</p>}
-          </div>
         </div>
       )}
 
+      <MultimeterPanel />
       <MotorTestPanel />
 
-      <Toggle
-        className="secondary-action limiter-toggle"
-        pressed={assembly.limiterFitted}
-        onPressedChange={() => toggleCurrentLimiter()}
-        disabled={assembly.poweredOn || (!assembly.limiterFitted && !benchReady)}
-        aria-label="Ограничитель тока"
-        title="Лампа или предохранитель в разрыве питания: при замыкании не пускает ток аккумулятора в плату"
-      >
-        <ToggleIcon><Lightbulb size={17} /></ToggleIcon>
-        <span>{assembly.limiterFitted ? "Снять ограничитель тока" : "Включить ограничитель тока"}</span>
-      </Toggle>
+      {!checklistVisible && (
+        <Toggle
+          className="secondary-action limiter-toggle"
+          pressed={assembly.limiterFitted}
+          onPressedChange={() => toggleCurrentLimiter()}
+          disabled={assembly.poweredOn || (!assembly.limiterFitted && !benchReady)}
+          aria-label="Ограничитель тока"
+          title="Лампа или предохранитель в разрыве питания: при замыкании не пускает ток аккумулятора в плату"
+        >
+          <ToggleIcon><Lightbulb size={17} /></ToggleIcon>
+          <span>{assembly.limiterFitted ? "Снять ограничитель тока" : "Включить ограничитель тока"}</span>
+        </Toggle>
+      )}
 
       <p className="preflight-readiness" aria-live="polite">
         {assembly.poweredOn && !assembly.powerTested

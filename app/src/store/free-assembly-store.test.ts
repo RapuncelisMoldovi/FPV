@@ -485,6 +485,17 @@ describe("free assembly interaction store", () => {
     expect(useFreeAssemblyStore.getState().stackLayers.upper).toEqual([0, 0, 0]);
   });
 
+  it("closes a stuck history group instead of blocking undo forever", () => {
+    installStackBase();
+    const store = useFreeAssemblyStore.getState();
+    store.beginHistoryGroup();
+    store.setStackLayerPosition("upper", [1, 0, 1]);
+    expect(useFreeAssemblyStore.getState().historyGroup).not.toBeNull();
+    useFreeAssemblyStore.getState().undo();
+    expect(useFreeAssemblyStore.getState().historyGroup).toBeNull();
+    expect(useFreeAssemblyStore.getState().stackLayers.upper).toEqual([0, 0, 0]);
+  });
+
   it("starts the history over with a new assembly or another stack", () => {
     useFreeAssemblyStore.getState().setPartInstalled("frame.bottom", true);
     expect(useFreeAssemblyStore.getState().history.length).toBeGreaterThan(0);

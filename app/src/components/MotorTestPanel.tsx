@@ -51,7 +51,9 @@ export function MotorTestPanel() {
           />
         ))}
       </div>
-      {assembly.powerTested && <p className="motor-test-complete" role="status"><Check size={15} /> Направление всех моторов совпадает со схемой. Отключите аккумулятор.</p>}
+      <p className="motor-test-complete" role="status" aria-live="polite" aria-atomic="true">
+        {assembly.powerTested && <><Check size={15} /> Направление всех моторов совпадает со схемой. Отключите аккумулятор.</>}
+      </p>
     </div>
   );
 }

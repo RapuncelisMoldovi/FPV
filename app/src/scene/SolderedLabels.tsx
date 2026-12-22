@@ -1,9 +1,9 @@
-import { Html } from "@react-three/drei";
 import { getSolderedConnections } from "../config/drone-wiring";
 import { getFlightStack } from "../config/flight-stacks";
 import { useFreeAssemblyStore } from "../store/free-assembly-store";
 import { useStackStore } from "../store/stack-store";
 import { droneTargetToWorld } from "./esc-layout";
+import { SceneHtml } from "./SceneHtml";
 
 /** Signal names at soldered pads: every joint while the scheme is shown, otherwise only the selected wire. */
 export function SolderedLabels() {
@@ -19,12 +19,12 @@ export function SolderedLabels() {
       {connections.map(({ wire, targetLabel }) => {
         const [x, y, z] = droneTargetToWorld(config, wire.target);
         return (
-          <Html key={wire.id} position={[x, y + 0.12, z]} center zIndexRange={[3, 0]} className="solder-label" style={{ pointerEvents: "none" }}>
+          <SceneHtml key={wire.id} position={[x, y + 0.12, z]} center zIndexRange={[3, 0]} className="solder-label" style={{ pointerEvents: "none" }}>
             <span data-solder-label={wire.id} title={`${targetLabel}: ${wire.purpose}`}>
               <i style={{ backgroundColor: wire.color }} />
               {wire.signal}
             </span>
-          </Html>
+          </SceneHtml>
         );
       })}
     </group>

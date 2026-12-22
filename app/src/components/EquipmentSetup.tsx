@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import {
   Battery,
   BatteryCharging,
@@ -17,6 +18,7 @@ import {
   EQUIPMENT_GROUPS,
   getEquipmentCompatibilityReason,
   getEquipmentOption,
+  getPowerSpecs,
   type EquipmentCategoryId,
 } from "../config/drone-equipment";
 import { getFlightStack } from "../config/flight-stacks";
@@ -39,6 +41,7 @@ const CATEGORY_ICONS: Record<EquipmentCategoryId, AppIcon> = {
 };
 
 export function EquipmentSetup() {
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const equipment = useFreeAssemblyStore((state) => state.equipment);
   const setEquipment = useFreeAssemblyStore((state) => state.setEquipment);
   const startAssembly = useFreeAssemblyStore((state) => state.startAssembly);
@@ -47,16 +50,21 @@ export function EquipmentSetup() {
   const selectedStackId = useStackStore((state) => state.selectedStackId);
   const stack = getFlightStack(selectedStackId);
   const compatibilityReason = getEquipmentCompatibilityReason(equipment, stack.model, stack.vtxProtocol);
+  const batteryCells = getPowerSpecs(equipment).batteryCells;
+
+  useEffect(() => {
+    headingRef.current?.focus();
+  }, []);
 
   return (
-    <main className="equipment-setup" aria-labelledby="equipment-setup-title">
+    <main id="main-content" className="equipment-setup" aria-labelledby="equipment-setup-title">
       <div className="lesson-heading equipment-heading">
         <div>
           <div className="lesson-code">FREE BUILD · ШАГ 1 — КОМПЛЕКТАЦИЯ</div>
-          <h1 id="equipment-setup-title">Соберите комплект оборудования</h1>
+          <h1 ref={headingRef} id="equipment-setup-title" tabIndex={-1}>Соберите комплект оборудования</h1>
           <p>Сначала выберите детали. После этого откроется рабочий стол, где каждый узел устанавливается перетаскиванием, а провода распаиваются вручную.</p>
         </div>
-        <span className="prototype-badge"><Cpu size={13} /> 5″ · аналоговый FPV · 6S</span>
+        <span className="prototype-badge"><Cpu size={13} /> 5″ · аналоговый FPV · {batteryCells}S</span>
       </div>
 
       <StackSelector />
@@ -116,12 +124,14 @@ export function EquipmentSetup() {
             })}
           </ul>
           <p>На рабочем столе будет 24 детали и 27 ручных соединений. Текущая сборка при повторной настройке начинается заново.</p>
-          {compatibilityReason && (
-            <p className="equipment-warning" role="status" data-compatibility="power">
-              <TriangleAlert size={15} aria-hidden="true" />
-              <span>{compatibilityReason.problem} {compatibilityReason.consequence} Собрать дрон можно, но пробное включение будет заблокировано.</span>
-            </p>
-          )}
+          <p className="equipment-warning" role="status" aria-live="polite" data-compatibility="power">
+            {compatibilityReason && (
+              <>
+                <TriangleAlert size={15} aria-hidden="true" />
+                <span>{compatibilityReason.problem} {compatibilityReason.consequence} Собрать дрон можно, но пробное включение будет заблокировано.</span>
+              </>
+            )}
+          </p>
           <fieldset className="assembly-mode" aria-describedby="assembly-mode-hint">
             <legend>Режим сборки</legend>
             <RadioGroup

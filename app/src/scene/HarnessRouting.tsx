@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Html } from "@react-three/drei";
 import { useThree, type ThreeEvent } from "@react-three/fiber";
 import { CatmullRomCurve3, Plane, Raycaster, TubeGeometry, Vector2, Vector3 } from "three";
 import {
@@ -15,6 +14,7 @@ import {
 } from "../../../features/free-assembly/free-assembly.js";
 import type { Point3 } from "../config/flight-stacks";
 import { useFreeAssemblyStore } from "../store/free-assembly-store";
+import { SceneHtml } from "./SceneHtml";
 import type { TablePoint } from "./use-assembly-drag";
 
 const MARKER_COLOR = "#d7b75d";
@@ -179,9 +179,9 @@ export function HarnessRouteMarkers({ endpoints, onDraggingChange, onHoverChange
               <sphereGeometry args={[0.24, 18, 12]} />
               <meshBasicMaterial color={color} transparent opacity={selected || hovered === option.id ? 0.4 : 0.16} depthWrite={false} />
             </mesh>
-            <Html position={[x, HARNESS_MARKER_HEIGHT, z]} center zIndexRange={[4, 0]} className="harness-marker-label" wrapperClass="harness-marker-layer">
+            <SceneHtml position={[x, HARNESS_MARKER_HEIGHT, z]} center zIndexRange={[4, 0]} className="harness-marker-label" wrapperClass="harness-marker-layer">
               <span className={selected ? "selected" : hovered === option.id ? "hovered" : undefined} title={describe(option, index)}>{index + 1}</span>
-            </Html>
+            </SceneHtml>
           </group>
         );
       })}

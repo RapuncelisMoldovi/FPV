@@ -8,6 +8,7 @@ describe("part reference", () => {
       const reference = getPartReference(id);
       expect(reference.purpose, id).not.toBe("");
       expect(reference.typicalMistake, id).not.toBe("");
+      expect(reference.checkpoint, id).not.toBe("");
     }
   });
 });

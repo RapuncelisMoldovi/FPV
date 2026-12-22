@@ -69,6 +69,8 @@
   --text-tertiary: var(--ui-muted-foreground);
   --line: var(--ui-border);
   --line-strong: var(--ui-input);
+  /* Keep ui-sdk focus indicators above the 3:1 non-text contrast threshold. */
+  --ui-ring: var(--ui-ring-border);
   --accent: var(--ui-primary);
   --accent-hover: var(--ui-foreground);
   --radius: var(--ui-radius);

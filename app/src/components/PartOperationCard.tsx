@@ -36,6 +36,22 @@ export function PartOperationCard() {
   const installOptions = getPartInstallOptions(assembly, activePartId);
   const rejection = partRejection?.partId === activePartId && partRejection.assembly === assembly && partRejection.text !== blockReason ? partRejection.text : null;
   const ActionIcon = action?.kind === "rotate" ? RotateCw : action?.kind === "threadlock" ? Droplet : action?.kind === "tuck" ? Cable : action?.kind === "attach" || action?.kind === "detach" ? Waves : Nut;
+  const closeCard = () => {
+    selectPart(null);
+    focusPartListEntry(activePartId);
+  };
+  const runAndRestoreFocus = (run: () => void) => {
+    const partId = activePartId;
+    run();
+    requestAnimationFrame(() => {
+      const card = document.getElementById(PART_CARD_ID);
+      if (card) {
+        if ((!document.activeElement || document.activeElement === document.body) && !card.contains(document.activeElement)) card.focus();
+      } else {
+        focusPartListEntry(partId);
+      }
+    });
+  };
 
   return (
     <section
@@ -48,15 +64,14 @@ export function PartOperationCard() {
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         event.stopPropagation();
-        selectPart(null);
-        focusPartListEntry(activePartId);
+        closeCard();
       }}
     >
       <div className="part-operation-heading">
-        <h3 id="part-operation-title">{DRONE_PART_LABELS[activePartId]}</h3>
+        <h2 id="part-operation-title">{DRONE_PART_LABELS[activePartId]}</h2>
         <Button
           className="component-close"
-          onClick={() => selectPart(null)}
+          onClick={closeCard}
           aria-label="Закрыть карточку детали"
           title="Закрыть карточку детали"
         >
@@ -66,7 +81,13 @@ export function PartOperationCard() {
       <p className="part-operation-status" aria-live="polite">{status}</p>
       <div className="part-reference">
         <p>{reference.purpose}</p>
-        {mode === "training" && <p><strong>Типичная ошибка:</strong> {reference.typicalMistake}</p>}
+        {mode === "training" && (
+          <>
+            <p><strong>Типичная ошибка:</strong> {reference.typicalMistake}</p>
+            {installed && reference.details && <p>{reference.details}</p>}
+            {installed && <p><strong>Проверьте:</strong> {reference.checkpoint}</p>}
+          </>
+        )}
       </div>
       {checks && (
         <ul className="part-operation-checks" aria-label="Проверки монтажа">
@@ -94,7 +115,7 @@ export function PartOperationCard() {
         </RadioGroup>
       )}
       {action && (
-        <Button className="part-operation-action" onClick={() => runPartOperation(activePartId)}>
+        <Button className="part-operation-action" onClick={() => runAndRestoreFocus(() => runPartOperation(activePartId))}>
           <ActionIcon size={16} />
           <span>{action.label}</span>
         </Button>
@@ -107,7 +128,7 @@ export function PartOperationCard() {
               key={option.mountId ?? "own"}
               className="part-operation-action"
               data-install={option.mountId ?? "own"}
-              onClick={() => setPartInstalled(activePartId, true, option.mountId)}
+              onClick={() => runAndRestoreFocus(() => setPartInstalled(activePartId, true, option.mountId))}
               aria-label={option.mountId ? `Установить ${option.label.toLowerCase()}` : undefined}
               title={option.mountId ? `Установить ${option.label.toLowerCase()}` : undefined}
             >
