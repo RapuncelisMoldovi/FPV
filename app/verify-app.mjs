@@ -113,6 +113,11 @@ try {
   check("Free assembly, self-check and service tabs remain", await page.locator(".app-nav a").count() === 3);
   check("Production markup has no inspector attributes", await page.locator("[code-path]").count() === 0);
   check("Lesson interface is not rendered", await page.locator(".lesson-layout, .mode-switch").count() === 0);
+  // A line comment written inside JSX is text: it showed up above the header of the published build.
+  check("Nothing is rendered outside the app shell", await page.evaluate(() => {
+    const root = document.getElementById("root");
+    return root.childNodes.length === 1 && root.firstElementChild?.classList.contains("app-shell");
+  }));
   await page.screenshot({ path: path.join(artifacts, "01-desktop-initial.png"), fullPage: true });
   check("Equipment setup opens before the 3D workbench", await page.locator("canvas").count() === 0);
   check("Equipment setup has eight peripheral categories", await page.locator(".equipment-group").count() === 8);
