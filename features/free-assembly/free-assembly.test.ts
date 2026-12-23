@@ -87,6 +87,8 @@ import {
   toggleDronePart,
   toggleDronePower,
   applyProbe,
+  describeCurrentReading,
+  describeResistanceReading,
   describeVoltageReading,
   getMultimeterBlockReason,
   getNominalBatteryVoltage,
@@ -96,6 +98,8 @@ import {
   getXt60LeadContact,
   readProbe,
   readProbeContinuity,
+  readProbeCurrent,
+  readProbeResistance,
   readProbeVoltage,
   reverseMotorDirectionInEsc,
   setCurrentLimiter,
@@ -1160,6 +1164,33 @@ describe("first power-up", () => {
     expect(readProbeVoltage(powered, "xt60.negative", "esc.positive", 4)).toBe(14.8);
     expect(describeVoltageReading("xt60.positive", "xt60.negative", 22.2)).toContain("22,2 В");
     expect(readProbeVoltage(powered, "xt60.positive", "xt60.positive", 6)).toBeNull();
+  });
+
+  it("measures resistance, current and the FC pads", () => {
+    const off = withAllParts();
+    expect(readProbeResistance(off, "xt60.positive", "xt60.negative")).toBe(Infinity);
+    expect(readProbeResistance(off, "xt60.positive", "esc.positive")).toBe(0.1);
+    expect(readProbeResistance(off, "fc.5v", "fc.gnd")).toBe(1200);
+    expect(readProbeResistance(off, "fc.9v", "fc.gnd")).toBe(900);
+    expect(readProbeResistance(off, "fc.gnd", "xt60.negative")).toBe(0.1);
+    expect(readProbeContinuity(off, "fc.gnd", "xt60.negative")).toBe(true);
+    expect(describeResistanceReading("xt60.positive", "xt60.negative", Infinity)).toContain("OL");
+
+    const powered = toggleDronePower(completeDroneCheck(completeDroneCheck(off, "polarity"), "continuity"));
+    expect(readProbeResistance(powered, "xt60.positive", "xt60.negative")).toBeNull();
+    expect(getMultimeterBlockReason(powered, "resistance")?.type).toBe("power-safety");
+    expect(readProbeVoltage(powered, "fc.5v", "fc.gnd", 6)).toBe(5);
+    expect(readProbeVoltage(powered, "fc.9v", "fc.gnd", 6)).toBe(9);
+    expect(readProbeVoltage(powered, "xt60.positive", "fc.gnd", 6)).toBe(22.2);
+    expect(readProbeCurrent(powered, "xt60.positive", "esc.positive")).toBe(0.35);
+    expect(readProbeCurrent(powered, "xt60.positive", "xt60.negative")).toBeNull();
+    expect(readProbeCurrent(off, "xt60.positive", "esc.positive")).toBe(0);
+    expect(describeCurrentReading("xt60.positive", "esc.positive", 0.35)).toContain("0,35 А");
+    expect(readProbeCurrent(startMotorTest(powered, "motor.0"), "xt60.positive", "esc.positive")).toBe(2.4);
+
+    const noFc = { ...off, parts: { ...off.parts, "stack.fc": { ...off.parts["stack.fc"], installed: false } } };
+    expect(readProbeVoltage(noFc, "fc.5v", "fc.gnd", 6)).toBeNull();
+    expect(getMultimeterBlockReason(noFc, "voltage", ["fc.5v", "fc.gnd"])?.type).toBe("order");
   });
 
   it("opens the multimeter before the final checks but blocks continuity under power", () => {

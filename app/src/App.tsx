@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { Link, useLocation } from "react-router";
-import { CircuitBoard, ListChecks, Waves, Wrench } from "./components/icons";
+import { CircuitBoard, GraduationCap, ListChecks, Settings2, Waves, Wrench } from "./components/icons";
 import { FreeAssembly } from "./components/FreeAssembly";
 import { WorkspaceLoading } from "./components/WorkspaceLoading";
 import { useFreeAssemblyStore } from "./store/free-assembly-store";
@@ -10,15 +10,27 @@ const SECTIONS = [
   { id: "free", label: "Свободная сборка", Icon: Wrench, path: "/" },
   { id: "quiz", label: "Самопроверка", Icon: ListChecks, path: "/quiz" },
   { id: "service", label: "Сервис", Icon: Waves, path: "/service" },
+  { id: "betaflight", label: "Betaflight", Icon: Settings2, path: "/betaflight" },
+  { id: "teacher", label: "Преподаватель", Icon: GraduationCap, path: "/teacher" },
 ] as const;
 
 const QuizWorkspace = lazy(() => import("./components/QuizWorkspace").then((module) => ({ default: module.QuizWorkspace })));
 const ServiceWorkspace = lazy(() => import("./components/ServiceWorkspace").then((module) => ({ default: module.ServiceWorkspace })));
-const WORKSPACE_TITLES = { free: "Свободная сборка", quiz: "Самопроверка", service: "Сервисный бокс" } as const;
+const BetaflightWorkspace = lazy(() => import("./components/BetaflightWorkspace").then((module) => ({ default: module.BetaflightWorkspace })));
+const TeacherWorkspace = lazy(() => import("./components/TeacherWorkspace").then((module) => ({ default: module.TeacherWorkspace })));
+const WORKSPACE_TITLES = { free: "Свободная сборка", quiz: "Самопроверка", service: "Сервисный бокс", betaflight: "Betaflight-тренажёр", teacher: "Режим преподавателя" } as const;
 
 export default function App() {
   const location = useLocation();
-  const workspace = location.pathname.startsWith("/service") ? "service" : location.pathname.startsWith("/quiz") ? "quiz" : "free";
+  const workspace = location.pathname.startsWith("/teacher")
+    ? "teacher"
+    : location.pathname.startsWith("/betaflight")
+      ? "betaflight"
+      : location.pathname.startsWith("/service")
+        ? "service"
+        : location.pathname.startsWith("/quiz")
+          ? "quiz"
+          : "free";
   const previousWorkspace = useRef(workspace);
   const stopMotorTest = useFreeAssemblyStore((state) => state.stopMotorTest);
   const pauseTimer = useFreeAssemblyStore((state) => state.pauseTimer);
@@ -84,7 +96,7 @@ export default function App() {
 
       {workspace === "free" ? <FreeAssembly /> : (
         <Suspense fallback={<WorkspaceLoading />}>
-          {workspace === "quiz" ? <QuizWorkspace /> : <ServiceWorkspace />}
+          {workspace === "quiz" ? <QuizWorkspace /> : workspace === "service" ? <ServiceWorkspace /> : workspace === "teacher" ? <TeacherWorkspace /> : <BetaflightWorkspace />}
         </Suspense>
       )}
 
@@ -99,10 +111,20 @@ export default function App() {
             <span><ListChecks size={16} /> Вопросы по устройству, сборке, пайке, питанию и проверке дрона · объяснение после каждого ответа</span>
             <span>Можно выбрать стек, тему или повторить ошибки прошлой попытки</span>
           </>
+        ) : workspace === "service" ? (
+          <>
+            <span><Waves size={16} /> Девять диагностических случаев и разбор текущей сборки · проверки, показания и диагноз</span>
+            <span>Сначала измерения, потом замена деталей</span>
+          </>
+        ) : workspace === "teacher" ? (
+          <>
+            <span><GraduationCap size={16} /> Результаты текущей сборки и сравнение группы по JSON-паспортам</span>
+            <span>Файлы обрабатываются в браузере · данные не отправляются на сервер</span>
+          </>
         ) : (
           <>
-            <span><Waves size={16} /> Четыре диагностических случая · проверки, показания и диагноз</span>
-            <span>Сначала измерения, потом замена деталей</span>
+            <span><Settings2 size={16} /> Учебная настройка Betaflight · порты, приёмник, режимы, failsafe, моторы, OSD, VTX и CLI</span>
+            <span>Проверяйте настройки до полёта · пропеллеры сняты</span>
           </>
         )}
       </footer>

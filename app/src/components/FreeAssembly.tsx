@@ -21,9 +21,12 @@ import { useStackStore } from "../store/stack-store";
 import type { CameraPreset } from "../scene/FreeDroneScene";
 import { ScenePoster } from "../scene/ScenePoster";
 import { AssemblySummary, MistakeCounter } from "./AssemblySummary";
+import { BatteryPanel } from "./BatteryPanel";
 import { ConfirmAction } from "./ConfirmAction";
+import { ProtectionPanel } from "./ProtectionPanel";
 import { BuildStageTracker, FreePartsPanel, NextStepHint, PreflightPanel } from "./FreeAssemblyPanels";
 import { HarnessPanel } from "./HarnessPanel";
+import { PreflightExamPanel } from "./PreflightExamPanel";
 import { useImmersiveWorkspace } from "./use-immersive-workspace";
 import { WiringPanel } from "./WiringPanel";
 import { WorkspaceLoading } from "./WorkspaceLoading";
@@ -207,8 +210,21 @@ const SECTION_CONTENT: Record<PanelSection, ReactNode> = {
   parts: <FreePartsPanel />,
   wiring: <WiringPanel />,
   harness: <HarnessPanel />,
-  launch: <><PreflightPanel /><MistakeCounter /></>,
+  launch: <LaunchSection />,
 };
+
+function LaunchSection() {
+  const hasProgress = useFreeAssemblyStore((state) => hasAssemblyProgress(state.assembly));
+  return (
+    <>
+      <PreflightExamPanel key={hasProgress ? "active" : "empty"} />
+      <PreflightPanel />
+      <BatteryPanel />
+      <ProtectionPanel />
+      <MistakeCounter />
+    </>
+  );
+}
 
 function isPanelSection(value: string | null): value is PanelSection {
   return value === "parts" || value === "wiring" || value === "harness" || value === "launch";

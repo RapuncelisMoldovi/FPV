@@ -17,6 +17,20 @@ import { areStackLayersDocked, useFreeAssemblyStore } from "../store/free-assemb
 
 export const MULTIMETER_PANEL_ID = "multimeter-panel";
 
+const MODE_HINTS: Record<ProbeMode, string> = {
+  continuity: "Прозвонка — без питания. Напряжение измеряют при подключённом аккумуляторе.",
+  resistance: "Сопротивление измеряют без питания. Под напряжением прибор может выйти из строя.",
+  voltage: "Напряжение измеряют параллельно. При отключённой АКБ на щупах 0 В.",
+  current: "Ток измеряют последовательно, в разрыве цепи. Подключите аккумулятор и разорвите один силовой провод.",
+};
+
+const PROBE_ACTION_LABELS: Record<ProbeMode, string> = {
+  continuity: "Прозвонить",
+  resistance: "Измерить сопротивление",
+  voltage: "Измерить напряжение",
+  current: "Измерить ток",
+};
+
 export function MultimeterPanel() {
   const assembly = useFreeAssemblyStore((state) => state.assembly);
   const stackLayers = useFreeAssemblyStore((state) => state.stackLayers);
@@ -27,8 +41,10 @@ export function MultimeterPanel() {
   const [probeMode, setProbeMode] = useState<ProbeMode>("continuity");
   const [probePoints, setProbePoints] = useState<{ red: ProbePoint | ""; black: ProbePoint | "" }>({ red: "", black: "" });
   const stackDocked = areStackLayersDocked(stackLayers);
-  const blockReason = getMultimeterBlockReason(assembly, probeMode);
-  const controlsDisabled = !stackDocked || blockReason?.type === "order";
+  const baseBlockReason = getMultimeterBlockReason(assembly, probeMode);
+  const selectedPoints = probePoints.red && probePoints.black ? [probePoints.red, probePoints.black] as const : undefined;
+  const blockReason = getMultimeterBlockReason(assembly, probeMode, selectedPoints);
+  const controlsDisabled = !stackDocked || baseBlockReason?.type === "order";
   const reading = probeFeedback?.assembly === assembly ? probeFeedback : null;
   const probeOptions = (placeholder: string) => [
     { value: "", label: placeholder },
@@ -38,7 +54,7 @@ export function MultimeterPanel() {
     ? "Состыкуйте платы стека, чтобы измерять цепь."
     : blockReason
       ? describeBlockReason(blockReason, assemblyMode)
-      : "Прозвонка — без питания. Напряжение измеряют при подключённом аккумуляторе.";
+      : MODE_HINTS[probeMode];
   const changeMode = (next: ProbeMode) => {
     if (next === probeMode) return;
     setProbeMode(next);
@@ -94,7 +110,7 @@ export function MultimeterPanel() {
         data-probe
       >
         <Waves size={17} />
-        <span>{probeMode === "continuity" ? "Прозвонить" : "Измерить напряжение"}</span>
+        <span>{PROBE_ACTION_LABELS[probeMode]}</span>
       </Button>
       <p className="multimeter-hint">{hint}</p>
       <div data-probe-reading={reading?.type ?? ""}><InlineFeedback feedback={reading} /></div>

@@ -83,7 +83,7 @@ describe("component quiz", () => {
     expect(new Set(QUIZ_TESTS.map((test) => test.id)).size).toBe(QUIZ_TESTS.length);
     const coveredTopics = new Set<QuizTopicId>();
     for (const test of QUIZ_TESTS) {
-      expect(test.questionIds, test.id).toHaveLength(16);
+      expect(test.questionIds, test.id).toHaveLength(18);
       expect(new Set(test.questionIds).size, test.id).toBe(test.questionIds.length);
       for (const id of test.questionIds) expect(questionIds.has(id), `${test.id}:${id}`).toBe(true);
       const ready = getQuizTestQuestions(FLIGHT_STACKS[0]!.id, test.id);

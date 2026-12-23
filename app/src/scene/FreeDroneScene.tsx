@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
-import { Eye, EyeOff } from "../components/icons";
+import { Eye, EyeOff, RotateCw } from "../components/icons";
 import { Toggle, ToggleIcon } from "@ui-sdk/react/toggle";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { CatmullRomCurve3, DoubleSide, ExtrudeGeometry, MathUtils, Plane, Raycaster, Shape, TubeGeometry, Vector2, Vector3, type Object3D } from "three";
@@ -13,6 +13,7 @@ import {
   FRAME_ARM_IDS,
   MOTOR_PART_IDS,
   type DronePartId,
+  type MotorPartId,
   MOTOR_SPIN,
   PROPELLER_PART_IDS,
   PROPELLER_SPIN,
@@ -28,6 +29,8 @@ import {
   type HarnessId,
   type PropellerPartId,
 } from "../../../features/free-assembly/free-assembly.js";
+import { evaluateBattery } from "../../../features/battery/battery.js";
+import { getProtectionCoatingVisual, type ProtectionCoatingVisual, type ProtectionMask } from "../../../features/free-assembly/protection.js";
 import { getEquipmentOption } from "../config/drone-equipment";
 import { getFlightStack, type Point3 } from "../config/flight-stacks";
 import {
@@ -40,6 +43,8 @@ import {
   type SolderablePartId,
 } from "../config/drone-wiring";
 import { areStackLayersDocked, selectSolderViewClear, useFreeAssemblyStore, type StackLayer } from "../store/free-assembly-store";
+import { useBatteryStore } from "../store/battery-store";
+import { useProtectionStore } from "../store/protection-store";
 import { useComponentStore } from "../store/component-store";
 import { useStackStore } from "../store/stack-store";
 import { ComponentPanel } from "../components/ComponentPanel";
@@ -423,12 +428,32 @@ function BatteryPack({ connected }: { connected: boolean }) {
   const strapped = useFreeAssemblyStore((state) => Boolean(state.assembly.parts.battery.fastenersInstalled));
   const balanceTucked = useFreeAssemblyStore((state) => Boolean(state.assembly.parts.battery.balanceLeadTucked));
   const [length, height, width] = battery.visual.batterySize ?? [2.4, 0.82, 1.5];
+  const batterySetup = useBatteryStore((state) => state.setup);
+  const batteryEvaluation = useMemo(() => evaluateBattery(batterySetup), [batterySetup]);
+  const cellVoltages = batteryEvaluation.cellVoltages;
+  const cellCount = cellVoltages.length;
+  const cellWidth = Math.min(0.26, (length - 0.5) / cellCount);
+  const cellStartX = -((cellCount - 1) * cellWidth) / 2;
+  const cellColor = (voltage: number) => voltage > batteryEvaluation.spec.fullCellVoltage + 0.01 || voltage < batteryEvaluation.spec.minCellVoltage - 0.01
+    ? "#f1a08e"
+    : batteryEvaluation.status === "warning" ? "#e0b36a" : "#7fd4c1";
   return (
     <group userData={{ batteryConnected: connected, batteryStrapped: strapped, balanceTucked }}>
       <mesh castShadow>
         <boxGeometry args={[length, height, width]} />
         <meshStandardMaterial color={battery.visual.bodyColor ?? "#3a4134"} roughness={0.65} />
       </mesh>
+      <group position={[0, height / 2 + 0.035, -width * 0.28]} userData={{ batteryCells: true, cells: cellCount, status: batteryEvaluation.status }}>
+        {cellVoltages.map((voltage, index) => {
+          const color = cellColor(voltage);
+          return (
+            <mesh key={index} position={[cellStartX + index * cellWidth, 0, 0]} raycast={() => null}>
+              <boxGeometry args={[cellWidth * 0.78, 0.03, width * 0.36]} />
+              <meshStandardMaterial color={color} emissive={color} emissiveIntensity={0.35} roughness={0.4} />
+            </mesh>
+          );
+        })}
+      </group>
       {strapped && (
         <group userData={{ batteryStrap: true }}>
           <mesh position={[0, height / 2 + 0.02, 0]} castShadow>
@@ -522,6 +547,22 @@ function PropellerUnit({ id }: { id: PropellerPartId }) {
   );
 }
 
+/** Seen from above, a clockwise arrow is the counter-clockwise one mirrored. */
+function SpinArrow({ clockwise, color }: { clockwise: boolean; color: string }) {
+  return (
+    <group scale={[clockwise ? -1 : 1, 1, 1]}>
+      <mesh rotation={[Math.PI / 2, 0, 0]} raycast={() => null}>
+        <torusGeometry args={[0.62, 0.035, 8, 32, Math.PI * 1.4]} />
+        <meshBasicMaterial color={color} />
+      </mesh>
+      <mesh position={[0.62, 0, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
+        <coneGeometry args={[0.11, 0.26, 12]} />
+        <meshBasicMaterial color={color} />
+      </mesh>
+    </group>
+  );
+}
+
 /** While a propeller is carried: a drop zone on every free motor and an arrow showing which way that motor spins. */
 /** Free motors a dragged propeller can go on; the spin arrows are a training hint. */
 function PropellerMounts({ showSpin }: { showSpin: boolean }) {
@@ -538,20 +579,100 @@ function PropellerMounts({ showSpin }: { showSpin: boolean }) {
               <cylinderGeometry args={[1.45, 1.45, 0.3, 32]} />
               <meshBasicMaterial color="#c8f57a" transparent opacity={0.2} wireframe depthWrite={false} />
             </mesh>
-            {/* Seen from above, a clockwise arrow is the counter-clockwise one mirrored. */}
             {showSpin && (
-              <group position={[0, 0.5, 0]} scale={[clockwise ? -1 : 1, 1, 1]}>
-                <mesh rotation={[Math.PI / 2, 0, 0]}>
-                  <torusGeometry args={[0.62, 0.035, 8, 32, Math.PI * 1.4]} />
-                  <meshBasicMaterial color="#f0d98a" />
-                </mesh>
-                <mesh position={[0.62, 0, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-                  <coneGeometry args={[0.11, 0.26, 12]} />
-                  <meshBasicMaterial color="#f0d98a" />
-                </mesh>
+              <group position={[0, 0.5, 0]}>
+                <SpinArrow clockwise={clockwise} color="#f0d98a" />
               </group>
             )}
           </group>
+        );
+      })}
+    </group>
+  );
+}
+
+/** Training hint: spin arrows over installed motors, or over the motor being tested. */
+function MotorDirectionHints({ showAll, testingMotorId }: { showAll: boolean; testingMotorId: MotorPartId | null }) {
+  const assembly = useFreeAssemblyStore((state) => state.assembly);
+  if (!showAll && testingMotorId === null) return null;
+  return (
+    <group userData={{ motorDirectionHints: true }}>
+      {MOTOR_PART_IDS.map((motorId, index) => {
+        if (!showAll && testingMotorId !== motorId) return null;
+        if (!assembly.parts[motorId].installed) return null;
+        const [x, y, z] = DRONE_PART_LAYOUT[PROPELLER_PART_IDS[index]!].target;
+        const testing = testingMotorId === motorId;
+        return (
+          <group
+            key={motorId}
+            position={[x, y + 0.5, z]}
+            userData={{ motorDirectionHint: motorId, spin: MOTOR_SPIN[motorId], testing }}
+          >
+            <SpinArrow clockwise={MOTOR_SPIN[motorId] === "cw"} color={testing ? "#c8f57a" : "#f0d98a"} />
+          </group>
+        );
+      })}
+    </group>
+  );
+}
+
+function ProtectionCoatingOverlay({ visual }: { visual: ProtectionCoatingVisual }) {
+  if (!visual.visible) return null;
+  return (
+    <mesh
+      position={[0, 1.25, 0]}
+      renderOrder={4}
+      raycast={() => null}
+      userData={{ protectionCoating: true, ready: visual.ready }}
+    >
+      <boxGeometry args={[2.45, 0.62, 2.45]} />
+      <meshBasicMaterial color={visual.color} transparent opacity={visual.ready ? 0.18 : 0.12} depthWrite={false} depthTest={false} />
+    </mesh>
+  );
+}
+
+const STACK_MASK_MARKERS: Record<Exclude<ProtectionMask, "cameraLens" | "motorBearings">, Point3> = {
+  connectors: [-0.72, 1.34, 0.72],
+  barometer: [0.55, 1.34, -0.55],
+  usb: [-0.95, 1.34, -0.72],
+  boot: [0.9, 1.34, 0.72],
+  sd: [0.9, 1.34, -0.72],
+};
+
+function TapeMaterial() {
+  return <meshBasicMaterial color="#f0d98a" transparent opacity={0.88} depthWrite={false} depthTest={false} />;
+}
+
+/** Yellow tape markers for the masks selected in the protection panel. */
+function ProtectionMaskMarkers({ masks }: { masks: readonly ProtectionMask[] }) {
+  const assembly = useFreeAssemblyStore((state) => state.assembly);
+  if (masks.length === 0) return null;
+  const stackInstalled = assembly.parts["stack.fc"].installed || assembly.parts["stack.esc"].installed;
+  return (
+    <group userData={{ protectionMaskMarkers: true, masks }}>
+      {stackInstalled && (Object.entries(STACK_MASK_MARKERS) as Array<[Exclude<ProtectionMask, "cameraLens" | "motorBearings">, Point3]>).map(([mask, position]) => {
+        if (!masks.includes(mask)) return null;
+        return (
+          <mesh key={mask} position={position} renderOrder={6} raycast={() => null} userData={{ protectionMask: mask }}>
+            <boxGeometry args={[0.4, 0.03, 0.16]} />
+            <TapeMaterial />
+          </mesh>
+        );
+      })}
+      {masks.includes("cameraLens") && assembly.parts.camera.installed && (
+        <mesh position={[0, 1.28, -2.35]} renderOrder={6} raycast={() => null} userData={{ protectionMask: "cameraLens" }}>
+          <torusGeometry args={[0.23, 0.035, 8, 32]} />
+          <TapeMaterial />
+        </mesh>
+      )}
+      {masks.includes("motorBearings") && MOTOR_PART_IDS.map((motorId) => {
+        if (!assembly.parts[motorId].installed) return null;
+        const [x, , z] = DRONE_PART_LAYOUT[motorId].target;
+        return (
+          <mesh key={motorId} position={[x, 1.31, z]} rotation={[Math.PI / 2, 0, 0]} renderOrder={6} raycast={() => null} userData={{ protectionMask: "motorBearings", motorId }}>
+            <torusGeometry args={[0.36, 0.028, 8, 32]} />
+            <TapeMaterial />
+          </mesh>
         );
       })}
     </group>
@@ -731,6 +852,9 @@ const DroneModel = memo(function DroneModel({ drag, dragRef, layerDrag, layerDra
   const stackLayers = useFreeAssemblyStore((state) => state.stackLayers);
   const selectedWireId = useFreeAssemblyStore((state) => state.selectedWireId);
   const isExam = useFreeAssemblyStore((state) => state.mode === "exam");
+  const motorDirectionsVisible = useFreeAssemblyStore((state) => state.motorDirectionsVisible);
+  const protectionSetup = useProtectionStore((state) => state.setup);
+  const coatingVisual = getProtectionCoatingVisual(protectionSetup);
   const { poweredOn } = assembly;
   const stackInstalled = isStackInstalled(assembly);
   const esc = assembly.parts["stack.esc"];
@@ -806,6 +930,9 @@ const DroneModel = memo(function DroneModel({ drag, dragRef, layerDrag, layerDra
       {wiringVisible && !movingPart && <WiringTargets />}
       {wiringVisible && !movingPart && <SolderedLabels />}
       {poweredOn && <PowerIndicators escSignalling={!assembly.powerTested} testingMotorId={assembly.testingMotorId} />}
+      <ProtectionCoatingOverlay visual={coatingVisual} />
+      <ProtectionMaskMarkers masks={protectionSetup.masks} />
+      <MotorDirectionHints showAll={!isExam && motorDirectionsVisible} testingMotorId={isExam ? null : assembly.testingMotorId} />
       {wiringVisible && !movingPart && !solderView && <HarnessTies />}
       {wiringVisible && !movingPart && !solderView && <ActiveHarnessRoutes onDraggingChange={onHarnessDragChange} onHoverChange={onHarnessHoverChange} />}
       {esc.installed && (!solderView || wiringPartId === "xt60") && <Xt60Plug />}
@@ -828,6 +955,9 @@ export function FreeDroneScene({ camera }: { camera: CameraPreset }) {
   const topPlateHidden = useFreeAssemblyStore((state) => state.topPlateHidden);
   const toggleTopPlateHidden = useFreeAssemblyStore((state) => state.toggleTopPlateHidden);
   const solderFocus = useFreeAssemblyStore((state) => state.solderFocus);
+  const mode = useFreeAssemblyStore((state) => state.mode);
+  const motorDirectionsVisible = useFreeAssemblyStore((state) => state.motorDirectionsVisible);
+  const toggleMotorDirections = useFreeAssemblyStore((state) => state.toggleMotorDirections);
   const solderView = useFreeAssemblyStore(selectSolderViewClear);
   const wiringBenchReady = useFreeAssemblyStore((state) => state.activeSection === "wiring" && isStackInstalled(state.assembly) && areStackLayersDocked(state.stackLayers));
   const toggleSolderFocus = useFreeAssemblyStore((state) => state.toggleSolderFocus);
@@ -838,6 +968,7 @@ export function FreeDroneScene({ camera }: { camera: CameraPreset }) {
   }, []);
   const getPartLabelElement = useCallback((selected: boolean) => partLabelElements.current[selected ? "selected" : "hovered"], []);
   const assembly = useFreeAssemblyStore((state) => state.assembly);
+  const motorHintsAvailable = mode === "training" && !solderView && MOTOR_PART_IDS.some((id) => assembly.parts[id].installed);
   const assemblyFeedback = useFreeAssemblyStore((state) => state.assemblyFeedback);
   useEffect(() => {
     if (!assemblyFeedback) return;
@@ -976,7 +1107,7 @@ export function FreeDroneScene({ camera }: { camera: CameraPreset }) {
       <ComponentPanel />
       <PartOperationCard />
       {assembly.poweredOn && <VtxPreview />}
-      {(wiringBenchReady || (topPlateInstalled && !solderView)) && (
+      {(wiringBenchReady || (topPlateInstalled && !solderView) || motorHintsAvailable) && (
         <div className="scene-view-toggles">
           {wiringBenchReady && (
             <Toggle
@@ -998,6 +1129,18 @@ export function FreeDroneScene({ camera }: { camera: CameraPreset }) {
             <Toggle className="scene-plate-toggle" pressed={topPlateHidden} onPressedChange={() => toggleTopPlateHidden()} aria-label="Верхняя пластина">
               <ToggleIcon>{topPlateHidden ? <Eye size={15} /> : <EyeOff size={15} />}</ToggleIcon>
               <span>Верхняя пластина</span>
+            </Toggle>
+          )}
+          {motorHintsAvailable && (
+            <Toggle
+              className="scene-plate-toggle"
+              pressed={motorDirectionsVisible}
+              onPressedChange={() => toggleMotorDirections()}
+              aria-label="Направления моторов"
+              title={motorDirectionsVisible ? "Скрыть стрелки направления вращения" : "Показать стрелки направления вращения моторов"}
+            >
+              <ToggleIcon><RotateCw size={15} /></ToggleIcon>
+              <span>Направления моторов</span>
             </Toggle>
           )}
         </div>

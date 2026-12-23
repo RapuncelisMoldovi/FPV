@@ -28,6 +28,7 @@ import { useStackStore } from "../store/stack-store";
 import { Button } from "@ui-sdk/react/button";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { StackSelector } from "./StackSelector";
+import { PropulsionCalculator } from "./PropulsionCalculator";
 
 const CATEGORY_ICONS: Record<EquipmentCategoryId, AppIcon> = {
   frame: Box,
@@ -159,6 +160,7 @@ export function EquipmentSetup() {
           </Button>
         </aside>
       </div>
+      <PropulsionCalculator />
     </main>
   );
 }

@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { SERVICE_CASES, getServiceCase } from "./service-cases";
 
 describe("service cases", () => {
-  it("offers four complete diagnostic cases", () => {
-    expect(SERVICE_CASES).toHaveLength(4);
+  it("offers nine complete diagnostic cases", () => {
+    expect(SERVICE_CASES).toHaveLength(9);
     expect(new Set(SERVICE_CASES.map((item) => item.id)).size).toBe(SERVICE_CASES.length);
     expect(new Set(SERVICE_CASES.map((item) => item.title)).size).toBe(SERVICE_CASES.length);
   });

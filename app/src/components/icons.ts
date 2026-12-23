@@ -30,6 +30,7 @@ import {
   EyeSlash,
   Fan as PhFan,
   Fire,
+  GraduationCap as PhGraduationCap,
   Lightbulb as PhLightbulb,
   LinkSimple,
   ListChecks as PhListChecks,
@@ -48,6 +49,7 @@ import {
   SlidersHorizontal,
   Stack,
   TreeStructure,
+  UsersThree as PhUsersThree,
   VideoCamera,
   Warning,
   Waves as PhWaves,
@@ -86,6 +88,7 @@ export const Eye = duotone(PhEye);
 export const EyeOff = duotone(EyeSlash);
 export const Fan = duotone(PhFan);
 export const Flame = duotone(Fire);
+export const GraduationCap = duotone(PhGraduationCap);
 export const Grip = duotone(DotsNine);
 export const Layers3 = duotone(Stack);
 export const Lightbulb = duotone(PhLightbulb);
@@ -112,6 +115,7 @@ export const ShieldCheck = duotone(PhShieldCheck);
 export const Shrink = duotone(ArrowsInSimple);
 export const TriangleAlert = duotone(Warning);
 export const Undo2 = duotone(ArrowUUpLeft);
+export const UsersThree = duotone(PhUsersThree);
 export const Video = duotone(VideoCamera);
 export const Waves = duotone(PhWaves);
 export const Wrench = duotone(PhWrench);

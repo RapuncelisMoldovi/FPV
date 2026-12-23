@@ -1396,19 +1396,32 @@ export function getPowerFault(state: FreeAssemblyState): PowerFault | null {
   return state.xt60.reversed ? "reversed" : null;
 }
 
-export const PROBE_POINTS = ["xt60.positive", "xt60.negative", "esc.positive", "esc.negative"] as const;
+export const PROBE_POINTS = [
+  "xt60.positive",
+  "xt60.negative",
+  "esc.positive",
+  "esc.negative",
+  "fc.5v",
+  "fc.9v",
+  "fc.gnd",
+] as const;
 export type ProbePoint = (typeof PROBE_POINTS)[number];
-export const PROBE_MODES = ["continuity", "voltage"] as const;
+export const PROBE_MODES = ["continuity", "resistance", "voltage", "current"] as const;
 export type ProbeMode = (typeof PROBE_MODES)[number];
 export const PROBE_MODE_LABELS: Record<ProbeMode, string> = {
   continuity: "Прозвонка",
+  resistance: "Сопротивление",
   voltage: "Напряжение",
+  current: "Ток",
 };
 export const PROBE_POINT_LABELS: Record<ProbePoint, string> = {
   "xt60.positive": "Разъём XT60: контакт «+»",
   "xt60.negative": "Разъём XT60: контакт «−»",
   "esc.positive": "Плата ESC: силовая площадка «+»",
   "esc.negative": "Плата ESC: силовая площадка «−»",
+  "fc.5v": "Плата FC: площадка 5 В",
+  "fc.9v": "Плата FC: площадка 9 В",
+  "fc.gnd": "Плата FC: площадка GND",
 };
 
 const PROBE_POINT_PHRASES: Record<ProbePoint, string> = {
@@ -1416,7 +1429,14 @@ const PROBE_POINT_PHRASES: Record<ProbePoint, string> = {
   "xt60.negative": "контактом «−» разъёма XT60",
   "esc.positive": "силовой площадкой «+» платы ESC",
   "esc.negative": "силовой площадкой «−» платы ESC",
+  "fc.5v": "площадкой 5 В платы FC",
+  "fc.9v": "площадкой 9 В платы FC",
+  "fc.gnd": "площадкой GND платы FC",
 };
+
+const isFcPoint = (point: ProbePoint) => point.startsWith("fc.");
+const isPowerRailPoint = (point: ProbePoint) => point.startsWith("xt60.") || point.startsWith("esc.");
+const usesFcPoint = (a: ProbePoint, b: ProbePoint) => isFcPoint(a) || isFcPoint(b);
 
 /** The bare reading, as it is told in both modes. */
 export function describeProbeReading(a: ProbePoint, b: ProbePoint, beep: boolean): string {
@@ -1441,12 +1461,22 @@ export function getProbeBlockReason(state: FreeAssemblyState): BlockReason | nul
 }
 
 /** The multimeter works before the drone is ready, but only after the power stage exists. */
-export function getMultimeterBlockReason(state: FreeAssemblyState, mode: ProbeMode): BlockReason | null {
+export function getMultimeterBlockReason(state: FreeAssemblyState, mode: ProbeMode, points?: readonly [ProbePoint, ProbePoint]): BlockReason | null {
   if (!state.parts["stack.esc"].installed) {
     return blockReason("order", "Плата ESC не установлена.", "Силовые площадки и жгут XT60 ещё не смонтированы: измерять нечего.", "Сначала установите плату ESC.");
   }
-  if (mode === "continuity" && state.poweredOn) {
-    return blockReason("power-safety", "Аккумулятор подключён.", "Прозвонка под напряжением не имеет смысла, а прибор может выйти из строя.", "Отключите аккумулятор или переключите мультиметр в режим напряжения.");
+  if (points && points.some(isFcPoint) && !state.parts["stack.fc"].installed) {
+    return blockReason("order", "Плата FC не установлена.", "Площадки 5 В, 9 В и GND ещё не смонтированы: измерять нечего.", "Сначала установите полётный контроллер.");
+  }
+  if ((mode === "continuity" || mode === "resistance") && state.poweredOn) {
+    return blockReason(
+      "power-safety",
+      "Аккумулятор подключён.",
+      mode === "resistance"
+        ? "Измерение сопротивления под напряжением искажает показания и может вывести прибор из строя."
+        : "Прозвонка под напряжением не имеет смысла, а прибор может выйти из строя.",
+      "Отключите аккумулятор или переключите мультиметр в режим напряжения.",
+    );
   }
   return null;
 }
@@ -1474,7 +1504,7 @@ function reversedFault(a: ProbePoint, b: ProbePoint, beep: boolean): BlockReason
 
 /** Reading between two different points of the unpowered rail; null when the rail cannot be probed. */
 export function readProbe(state: FreeAssemblyState, a: ProbePoint, b: ProbePoint): ProbeReading | null {
-  if (a === b || getProbeBlockReason(state)) return null;
+  if (a === b || getProbeBlockReason(state) || !isPowerRailPoint(a) || !isPowerRailPoint(b)) return null;
   const short = getPowerFault(state) === "short";
   // An XT60 contact reaches the board through the wire soldered into it.
   const rail = (point: ProbePoint) => (probeSide(point) === "xt60" && state.xt60.reversed ? oppositePolarity(probeSign(point)) : probeSign(point));
@@ -1513,6 +1543,7 @@ export function readProbeContinuity(state: FreeAssemblyState, a: ProbePoint, b: 
     if (state.solderedWires[`xt60:${lead}`]) union(`esc.${lead}`, `lead.${lead}`);
   }
   if (getPowerFault(state) === "short") union("xt60.positive", "xt60.negative");
+  if (state.parts["stack.fc"].installed) union("fc.gnd", "esc.negative");
   return find(a) === find(b);
 }
 
@@ -1524,13 +1555,68 @@ export function getNominalBatteryVoltage(batteryCells: number): number {
 /** DC voltage between probe points. The battery is connected only while the bench test says it is. */
 export function readProbeVoltage(state: FreeAssemblyState, a: ProbePoint, b: ProbePoint, batteryCells: number): number | null {
   if (a === b) return null;
+  if (usesFcPoint(a, b) && !state.parts["stack.fc"].installed) return null;
   if (!state.poweredOn) return 0;
-  return probeSign(a) === probeSign(b) ? 0 : getNominalBatteryVoltage(batteryCells);
+  const pack = getNominalBatteryVoltage(batteryCells);
+  const potential = (point: ProbePoint): number => {
+    if (point === "fc.5v") return 5;
+    if (point === "fc.9v") return 9;
+    if (point === "fc.gnd") return 0;
+    if (point === "xt60.negative" || point === "esc.negative") return 0;
+    return pack;
+  };
+  return Math.round(Math.abs(potential(a) - potential(b)) * 10) / 10;
 }
 
 export function describeVoltageReading(a: ProbePoint, b: ProbePoint, volts: number): string {
   const value = Number.isInteger(volts) ? String(volts) : volts.toFixed(1).replace(".", ",");
   return `Мультиметр показывает ${value} В между ${PROBE_POINT_PHRASES[a]} и ${PROBE_POINT_PHRASES[b]}.`;
+}
+
+/** Resistance between probe points; Infinity means an open circuit. Only valid without power. */
+export function readProbeResistance(state: FreeAssemblyState, a: ProbePoint, b: ProbePoint): number | null {
+  if (a === b || state.poweredOn) return null;
+  if (usesFcPoint(a, b) && !state.parts["stack.fc"].installed) return null;
+  if (isPowerRailPoint(a) && isPowerRailPoint(b)) {
+    const connected = readProbeContinuity(state, a, b);
+    if (connected === null) return null;
+    if (connected) return getPowerFault(state) === "short" ? 0.2 : 0.1;
+    return Infinity;
+  }
+  if (isFcPoint(a) && isFcPoint(b)) {
+    if (a === "fc.gnd" || b === "fc.gnd") {
+      if (a === "fc.5v" || b === "fc.5v") return 1200;
+      if (a === "fc.9v" || b === "fc.9v") return 900;
+    }
+    return 5000;
+  }
+  const groundToNegative = (a === "fc.gnd" && (b === "xt60.negative" || b === "esc.negative"))
+    || (b === "fc.gnd" && (a === "xt60.negative" || a === "esc.negative"));
+  return groundToNegative ? 0.1 : Infinity;
+}
+
+export function describeResistanceReading(a: ProbePoint, b: ProbePoint, ohms: number): string {
+  const value = Number.isFinite(ohms)
+    ? ohms >= 1000
+      ? `${(ohms / 1000).toFixed(1).replace(".", ",")} кОм`
+      : `${String(ohms).replace(".", ",")} Ом`
+    : "OL (обрыв)";
+  return `Мультиметр показывает ${value} между ${PROBE_POINT_PHRASES[a]} и ${PROBE_POINT_PHRASES[b]}.`;
+}
+
+/** DC current in a broken power lead. The meter reads only when the battery is connected. */
+export function readProbeCurrent(state: FreeAssemblyState, a: ProbePoint, b: ProbePoint): number | null {
+  if (a === b) return null;
+  if (!state.poweredOn) return 0;
+  const positiveBreak = (a === "xt60.positive" && b === "esc.positive") || (a === "esc.positive" && b === "xt60.positive");
+  const negativeBreak = (a === "xt60.negative" && b === "esc.negative") || (a === "esc.negative" && b === "xt60.negative");
+  if (!positiveBreak && !negativeBreak) return null;
+  return state.testingMotorId ? 2.4 : 0.35;
+}
+
+export function describeCurrentReading(a: ProbePoint, b: ProbePoint, amps: number): string {
+  const value = Number.isInteger(amps) ? String(amps) : amps.toFixed(2).replace(".", ",").replace(/0$/, "");
+  return `Мультиметр показывает ${value} А в разрыве между ${PROBE_POINT_PHRASES[a]} и ${PROBE_POINT_PHRASES[b]}.`;
 }
 
 /** Probes two points; a reading that settles a check in the drone's favour completes that check. */

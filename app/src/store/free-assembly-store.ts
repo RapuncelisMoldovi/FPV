@@ -9,9 +9,13 @@ import {
   getMultimeterBlockReason,
   describeProbeReading,
   describeVoltageReading,
+  describeResistanceReading,
+  describeCurrentReading,
   readProbe,
   readProbeContinuity,
   readProbeVoltage,
+  readProbeResistance,
+  readProbeCurrent,
   setCurrentLimiter,
   stopMotorTest,
   createFlightChecks,
@@ -223,6 +227,9 @@ export interface FreeAssemblyStore {
   /** Labels every soldered pad in the scene with its signal. */
   schemeVisible: boolean;
   toggleScheme: () => void;
+  /** Shows spin arrows over the motors in training. */
+  motorDirectionsVisible: boolean;
+  toggleMotorDirections: () => void;
   fitXt60Heatshrink: () => void;
   solderXt60Lead: (lead: Polarity, contact: Polarity) => void;
   insulateXt60: () => void;
@@ -379,6 +386,8 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) =>
     solderFocus: false,
     schemeVisible: false,
     toggleScheme: () => set({ schemeVisible: !get().schemeVisible }),
+    motorDirectionsVisible: false,
+    toggleMotorDirections: () => set({ motorDirectionsVisible: !get().motorDirectionsVisible }),
     selectPart: (id) => set({ activePartId: id, partRejection: null }),
     partRejection: null,
     dismissAssemblyFeedback: () => { if (get().assemblyFeedback) set({ assemblyFeedback: null }); },
@@ -471,6 +480,7 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) =>
       harnessFeedback: null,
       topPlateHidden: false,
       solderFocus: false,
+      motorDirectionsVisible: false,
     }),
     togglePart: (id) => get().setPartInstalled(id, !get().assembly.parts[id].installed),
     setPartInstalled: (id, installed, mountId) => {
@@ -669,7 +679,7 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) =>
     probe: (a, b, mode = "continuity") => {
       const state = get();
       if (!areStackLayersDocked(state.stackLayers)) return;
-      const blocked = getMultimeterBlockReason(state.assembly, mode);
+      const blocked = getMultimeterBlockReason(state.assembly, mode, [a, b]);
       if (blocked) {
         if (!blocked.type) {
           set({ probeFeedback: { type: "error", text: describeBlockReason(blocked, state.mode), assembly: state.assembly } });
@@ -687,13 +697,50 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) =>
           return;
         }
         const heard = describeVoltageReading(a, b, volts);
+        const fcPoint = a.startsWith("fc.") || b.startsWith("fc.");
         const meaning = state.mode === "exam"
           ? ""
           : state.assembly.poweredOn
             ? volts > 0
-              ? " Аккумулятор подключён: это напряжение силовой шины."
+              ? fcPoint
+                ? " Аккумулятор подключён: на площадках FC есть напряжение."
+                : " Аккумулятор подключён: это напряжение силовой шины."
               : " Между выбранными точками нет разности потенциалов."
             : " Аккумулятор отключён: на щупах 0 В.";
+        set({ probeFeedback: { type: "success", text: `${heard}${meaning}`, assembly: state.assembly } });
+        return;
+      }
+      if (mode === "resistance") {
+        const ohms = readProbeResistance(state.assembly, a, b);
+        if (ohms === null) {
+          set({ probeFeedback: { type: "error", text: "Поставьте щупы на две разные точки без питания.", assembly: state.assembly } });
+          return;
+        }
+        const heard = describeResistanceReading(a, b, ohms);
+        const meaning = state.mode === "exam"
+          ? ""
+          : !Number.isFinite(ohms)
+            ? " Проводимости нет: цепь разомкнута."
+            : ohms <= 0.5
+              ? " Щупы на одной цепи: сопротивление близко к нулю."
+              : " Сопротивление цепи в норме для этой проверки.";
+        set({ probeFeedback: { type: "success", text: `${heard}${meaning}`, assembly: state.assembly } });
+        return;
+      }
+      if (mode === "current") {
+        const amps = readProbeCurrent(state.assembly, a, b);
+        if (amps === null) {
+          set({ probeFeedback: { type: "error", text: "Для измерения тока поставьте щупы в разрыв между XT60 и ESC на одном проводе.", assembly: state.assembly } });
+          return;
+        }
+        const heard = describeCurrentReading(a, b, amps);
+        const meaning = state.mode === "exam"
+          ? ""
+          : !state.assembly.poweredOn
+            ? " Аккумулятор отключён: тока в цепи нет."
+            : state.assembly.testingMotorId
+              ? " Мотор вращается: это ток нагрузки."
+              : " Питание подано, моторы стоят: это ток холостого хода.";
         set({ probeFeedback: { type: "success", text: `${heard}${meaning}`, assembly: state.assembly } });
         return;
       }
@@ -810,6 +857,7 @@ export const useFreeAssemblyStore = create<FreeAssemblyStore>()((rawSet, get) =>
       harnessFeedback: null,
       topPlateHidden: false,
       solderFocus: false,
+      motorDirectionsVisible: false,
     }),
     resetWiring: () => set({
       assembly: {

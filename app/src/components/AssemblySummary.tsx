@@ -7,6 +7,7 @@ import {
   AlertDialogTitle,
 } from "@ui-sdk/react/alert-dialog";
 import { Button } from "@ui-sdk/react/button";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { TriangleAlert } from "./icons";
 import { isDroneFlightReady } from "../../../features/free-assembly/free-assembly.js";
@@ -19,7 +20,9 @@ import {
   formatDuration,
   getTopMistakes,
 } from "../../../features/free-assembly/mistakes.js";
+import { formatBuildPassportJson, formatBuildPassportMarkdown } from "../../../features/free-assembly/passport.js";
 import { useFreeAssemblyStore } from "../store/free-assembly-store";
+import { useBuildPassport } from "./use-build-passport";
 
 /** Result of a finished build: time, mistakes by kind and what to read up on. */
 export function AssemblySummary() {
@@ -32,11 +35,48 @@ export function AssemblySummary() {
   const dismissSummary = useFreeAssemblyStore((state) => state.dismissSummary);
   const startAssembly = useFreeAssemblyStore((state) => state.startAssembly);
   const navigate = useNavigate();
+  const [passportNotice, setPassportNotice] = useState<string | null>(null);
+  const passport = useBuildPassport();
+  const passportMarkdown = useMemo(() => formatBuildPassportMarkdown(passport), [passport]);
+  const passportJson = useMemo(() => formatBuildPassportJson(passport), [passport]);
   const open = timer.finished && !summaryDismissed && isDroneFlightReady(assembly);
   if (!open) return null;
 
   const counts = countMistakesByType(mistakes);
   const topMistakes = getTopMistakes(mistakes);
+  const passportDate = passport.generatedAt.slice(0, 10);
+  const passportFileName = `fpv-passport-${passportDate}.md`;
+  const passportJsonFileName = `fpv-passport-${passportDate}.json`;
+
+  const copyPassport = async () => {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
+      await navigator.clipboard.writeText(passportMarkdown);
+      setPassportNotice("Паспорт скопирован в буфер обмена.");
+    } catch {
+      setPassportNotice("Не удалось скопировать автоматически. Выделите текст паспорта и скопируйте вручную.");
+    }
+  };
+
+  const downloadPassport = (format: "md" | "json") => {
+    try {
+      if (typeof URL.createObjectURL !== "function") throw new Error("download unavailable");
+      const fileName = format === "md" ? passportFileName : passportJsonFileName;
+      const content = format === "md" ? passportMarkdown : passportJson;
+      const blob = new Blob([content], { type: format === "md" ? "text/markdown;charset=utf-8" : "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      setPassportNotice(`Файл ${fileName} сохранён.`);
+    } catch {
+      setPassportNotice("Скачивание недоступно в этом браузере. Скопируйте паспорт вручную.");
+    }
+  };
 
   return (
     <AlertDialog open onOpenChange={(nextOpen) => { if (!nextOpen) dismissSummary(); }}>
@@ -55,6 +95,17 @@ export function AssemblySummary() {
             </p>
           </div>
         )}
+        <details className="summary-passport">
+          <summary>Паспорт сборки</summary>
+          <p className="summary-passport-note">Комплектация, готовность и ошибки текущей сборки. Можно скопировать в Markdown или скачать файл для проверки, в том числе JSON для преподавателя.</p>
+          <div className="summary-passport-actions">
+            <Button className="secondary-action" onClick={copyPassport}>Скопировать Markdown</Button>
+            <Button className="secondary-action" onClick={() => downloadPassport("md")}>Скачать .md</Button>
+            <Button className="secondary-action" onClick={() => downloadPassport("json")}>Скачать .json</Button>
+          </div>
+          {passportNotice && <p className="summary-passport-notice" role="status">{passportNotice}</p>}
+          <pre className="summary-passport-preview" aria-label="Паспорт сборки в Markdown">{passportMarkdown}</pre>
+        </details>
           {mistakes.length === 0 ? (
             <p className="summary-clean">Ни одного отказа: порядок, крепёж и пайка выполнены без ошибок.</p>
           ) : (

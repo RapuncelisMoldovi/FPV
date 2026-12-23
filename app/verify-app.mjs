@@ -110,7 +110,7 @@ try {
   check("Favicon is linked from the document head", (await page.locator('link[rel="icon"]').getAttribute("href"))?.includes("favicon.svg"));
   check("Favicon is served by the preview server", (await page.request.get(new URL(page.url()).origin + "/favicon.svg")).ok());
   check("Soldering lesson tab is hidden", await page.getByRole("button", { name: "Урок пайки", exact: true }).count() === 0);
-  check("Free assembly, self-check and service tabs remain", await page.locator(".app-nav a").count() === 3);
+  check("Free assembly, self-check, service, Betaflight and teacher tabs remain", await page.locator(".app-nav a").count() === 5);
   check("Production markup has no inspector attributes", await page.locator("[code-path]").count() === 0);
   check("Lesson interface is not rendered", await page.locator(".lesson-layout, .mode-switch").count() === 0);
   // A line comment written inside JSX is text: it showed up above the header of the published build.
@@ -149,6 +149,9 @@ try {
   check("Training mode is chosen by default", await page.locator(".assembly-mode-option[data-mode='training'] [data-slot='radio']").getAttribute("aria-checked") === "true");
   check("Setup summary reflects selected equipment", (await page.locator(".equipment-summary").textContent())?.includes("Caddx Ratel 2") && (await page.locator(".equipment-summary").textContent())?.includes("iFlight Nazgul5 V3"));
   check("No equipment setup desktop overflow", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await page.locator(".propulsion-panel > summary").click();
+  check("Propulsion calculator evaluates the default setup", await page.locator(".propulsion-panel").getAttribute("data-propulsion-status") === "ok" && (await page.locator(".propulsion-facts").textContent())?.includes("7,38 к 1"));
+  await page.locator(".propulsion-panel > summary").click();
   const accentStart = page.getByRole("button", { name: "Начать сборку", exact: true });
   check("Primary action uses the bright accent button", await accentStart.evaluate((button) => {
     const style = getComputedStyle(button);
@@ -984,6 +987,10 @@ try {
   check("A pair of points that settles nothing completes no check", await checkState("polarity").getAttribute("data-checked") === "false" && await checkState("continuity").getAttribute("data-checked") === "false");
   await probeRail("xt60.positive", "esc.positive");
   check("Polarity probe completes its check", await checkState("polarity").getAttribute("data-checked") === "true" && await checkState("continuity").getAttribute("data-checked") === "false" && await page.locator("[data-probe-reading='success']").count() === 1);
+  await page.getByRole("button", { name: "Сопротивление", exact: true }).click();
+  await probeRail("xt60.positive", "xt60.negative");
+  check("Resistance mode reads an open circuit before the short check", (await page.locator("[data-probe-reading='success']").textContent())?.includes("OL (обрыв)"));
+  await page.getByRole("button", { name: "Прозвонка", exact: true }).click();
   await probeRail("xt60.positive", "xt60.negative");
   check("Short-circuit probe completes its check", await checkState("continuity").getAttribute("data-checked") === "true");
   const powerButton = page.getByRole("button", { name: "Подключить аккумулятор" });
@@ -994,11 +1001,17 @@ try {
   await page.getByRole("button", { name: "Напряжение", exact: true }).click();
   await probeRail("xt60.positive", "xt60.negative");
   check("Voltage mode reads the connected 6S battery", (await page.locator("[data-probe-reading='success']").textContent())?.includes("22,2 В"));
+  await probeRail("fc.5v", "fc.gnd");
+  check("Voltage mode reads the 5 V BEC pad", (await page.locator("[data-probe-reading='success']").textContent())?.includes("5 В"));
+  await page.getByRole("button", { name: "Ток", exact: true }).click();
+  await probeRail("xt60.positive", "esc.positive");
+  check("Current mode reads idle current in a broken lead", (await page.locator("[data-probe-reading='success']").textContent())?.includes("0,35 А"));
   await page.getByRole("button", { name: "Прозвонка", exact: true }).click();
   await page.waitForTimeout(700);
   await page.screenshot({ path: path.join(artifacts, "21-free-powered.png"), fullPage: true });
   check("Power-on asks for the motor spin check", (await page.locator(".preflight-readiness").textContent())?.includes("направление вращения моторов"));
   check("Powered drone shows the VTX picture with OSD", (await page.locator(".vtx-preview").textContent())?.includes("MOTOR TEST"));
+  check("Motor direction hints are available in training", await page.getByRole("button", { name: "Направления моторов" }).isVisible());
   await page.locator(`[data-motor-start="${MOTOR_PART_IDS[0]}"]`).click();
   check("Motor test runs before leaving the workbench", (await readSceneState()).testingMotorId === MOTOR_PART_IDS[0]);
   await page.goBack();
@@ -1092,6 +1105,9 @@ try {
   await summary.locator(".summary-journal > summary").click();
   check("Summary explains the chronology and remedy of each mistake", await summary.locator(".summary-journal li").count() > 0 && (await summary.locator(".summary-journal li").first().textContent())?.includes("Исправление:"));
   await summary.locator(".summary-journal > summary").click();
+  await summary.locator(".summary-passport > summary").click();
+  check("Summary offers Markdown and JSON build passports", (await summary.locator(".summary-passport-preview").textContent())?.includes("SpeedyBee F405 V4") && await summary.getByRole("button", { name: "Скачать .md", exact: true }).isVisible() && await summary.getByRole("button", { name: "Скачать .json", exact: true }).isVisible());
+  await summary.locator(".summary-passport > summary").click();
   await page.screenshot({ path: path.join(artifacts, "22-free-summary.png"), fullPage: true });
   await page.keyboard.press("Escape");
   await summary.waitFor({ state: "hidden" });
@@ -1106,6 +1122,28 @@ try {
   check("Cancelling one flight check revokes readiness", await page.locator(".preflight-panel").getAttribute("data-flight-ready") === "false" && await page.locator(".preflight-panel").getAttribute("data-flight-check-count") === "3");
   await page.getByRole("checkbox", { name: /^Зона запуска/ }).click();
   check("Flight-ready state is shown after reconfirmation", await page.locator(".preflight-panel").getAttribute("data-flight-ready") === "true");
+  await page.locator(".preflight-exam > summary").click();
+  const examSteps = page.locator(".preflight-exam-step");
+  const examStepCount = await examSteps.count();
+  for (let index = 0; index < examStepCount; index += 1) {
+    await examSteps.nth(index).getByRole("button", { name: "Проверить", exact: true }).click();
+  }
+  check("Preflight exam passes every stage on a ready build", examStepCount === 9 && await page.locator(".preflight-exam").getAttribute("data-exam-progress") === "9/9" && await page.locator(".preflight-exam-step.passed").count() === 9);
+  await page.locator(".preflight-exam > summary").click();
+  await page.locator(".battery-panel > summary").click();
+  check("Battery panel evaluates a 6S LiPo", await page.locator(".battery-panel").getAttribute("data-battery-status") === "ok" && (await page.locator(".battery-pack").textContent())?.includes("22,8 В"));
+  await page.getByRole("checkbox", { name: "Балансировочный разъём подключён" }).click();
+  check("Battery panel blocks charging without the balance lead", await page.locator(".battery-panel").getAttribute("data-battery-status") === "error" && (await page.locator(".battery-issues").textContent())?.includes("Балансировочный разъём не подключён"));
+  await page.getByRole("button", { name: "Сбросить параметры" }).click();
+  await page.locator(".battery-panel > summary").click();
+  await page.locator(".protection-panel > summary").click();
+  check("Protection panel starts with safety errors", await page.locator(".protection-panel").getAttribute("data-protection-status") === "error" && await page.locator(".protection-panel").getAttribute("data-protection-coating") === "none" && (await page.locator(".protection-issues").textContent())?.includes("Дрон под питанием"));
+  await chooseOption(page.getByRole("combobox", { name: "Тип покрытия" }), "acrylic");
+  check("Protection coating marks the 3D stack as pending", await page.locator(".protection-panel").getAttribute("data-protection-coating") === "pending");
+  await chooseOption(page.getByRole("combobox", { name: "Тип покрытия" }), "none");
+  await page.getByRole("checkbox", { name: "Дрон обесточен" }).click();
+  check("Protection panel updates after power-off", !(await page.locator(".protection-issues").textContent())?.includes("Дрон под питанием"));
+  await page.locator(".protection-panel > summary").click();
   check("Power is blocked after propeller installation", await page.getByRole("button", { name: "Включение на столе запрещено", exact: true }).isDisabled());
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(artifacts, "22-free-flight-ready.png"), fullPage: true });
@@ -1414,7 +1452,8 @@ try {
   await servicePage.goto("http://127.0.0.1:4173/", { waitUntil: "networkidle" });
   await servicePage.getByRole("link", { name: "Сервис", exact: true }).click();
   await servicePage.getByRole("heading", { name: "Сервисный бокс", exact: true }).waitFor();
-  check("Service box offers four diagnostic cases", await servicePage.locator(".service-case-button").count() === 4 && await servicePage.getByRole("heading", { name: "Нет изображения", exact: true }).isVisible());
+  check("Service box offers nine diagnostic cases", await servicePage.locator(".service-case-button").count() === 9 && await servicePage.getByRole("heading", { name: "Нет изображения", exact: true }).isVisible() && await servicePage.locator('[data-service-case="no-bind"]').isVisible());
+  check("Service box shows the current build context", await servicePage.locator(".service-build-context").isVisible() && (await servicePage.locator(".service-build-context").textContent())?.includes("Текущая сборка"));
   check("Accent button has a readable disabled state", await servicePage.locator("[data-service-diagnose]").evaluate((button) => {
     const style = getComputedStyle(button);
     return button.disabled && button.getAttribute("data-variant") === "accent" && style.backgroundColor === "rgb(44, 56, 23)" && style.opacity === "1" && style.cursor === "not-allowed";
@@ -1430,6 +1469,66 @@ try {
   check("Correct diagnosis shows the repair", (await servicePage.locator(".service-resolution").textContent())?.includes("Переключите очки на R7") && await servicePage.getByRole("heading", { name: "Что сделать" }).isVisible());
   check("Service box page has no console errors", serviceErrors.length === 0, serviceErrors.join("\n"));
   await servicePage.close();
+
+  const betaflightPage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const betaflightErrors = [];
+  betaflightPage.on("pageerror", (error) => betaflightErrors.push(error.stack ?? error.message));
+  betaflightPage.on("console", (message) => {
+    if (message.type() === "error") betaflightErrors.push(message.text());
+  });
+  await betaflightPage.goto("http://127.0.0.1:4173/", { waitUntil: "networkidle" });
+  await betaflightPage.getByRole("link", { name: "Betaflight", exact: true }).click();
+  await betaflightPage.getByRole("heading", { name: "Betaflight-тренажёр", exact: true }).waitFor();
+  check("Betaflight trainer opens with nine tabs", await betaflightPage.getByRole("tab").count() === 9 && await betaflightPage.locator(".betaflight-status").getAttribute("data-betaflight-ready") === "false");
+  check("Betaflight signal path reflects the setup", await betaflightPage.locator('[data-signal-node="vtx"]').getAttribute("data-status") === "error");
+  await betaflightPage.getByRole("tab", { name: /Приёмник/ }).click();
+  check("Betaflight training shows the problem and the fix", (await betaflightPage.locator(".betaflight-issues").textContent())?.includes("Для ELRS нужен протокол CRSF") && (await betaflightPage.locator(".betaflight-issues").textContent())?.includes("Выберите CRSF"));
+  await betaflightPage.getByText("Экзамен", { exact: true }).click();
+  check("Betaflight exam hides hints and the signal path", await betaflightPage.locator(".betaflight-issues").count() === 0 && await betaflightPage.locator(".signal-path-hidden").isVisible());
+  await betaflightPage.getByRole("button", { name: /Проверить настройки/ }).click();
+  check("Betaflight exam reports the problem without the fix", (await betaflightPage.locator(".betaflight-issues").textContent())?.includes("Для ELRS нужен протокол CRSF") && await betaflightPage.getByText("Выберите CRSF в разделе «Приёмник».", { exact: true }).count() === 0);
+  await betaflightPage.getByRole("tab", { name: /CLI/ }).click();
+  await betaflightPage.getByRole("button", { name: "diff", exact: true }).click();
+  await betaflightPage.getByRole("button", { name: "save", exact: true }).click();
+  check("Betaflight CLI saves the setup", (await betaflightPage.locator(".betaflight-cli-status").textContent())?.includes("Настройки сохранены"));
+  await betaflightPage.getByRole("tab", { name: /Прошивка/ }).click();
+  check("Betaflight firmware tab lists six steps", await betaflightPage.locator("[data-firmware-step]").count() === 6 && await betaflightPage.locator('[data-firmware-step="backup"]').getAttribute("data-status") === "error");
+  await betaflightPage.getByRole("checkbox", { name: "Резервная копия сохранена" }).click();
+  check("Firmware backup step completes", await betaflightPage.locator('[data-firmware-step="backup"]').getAttribute("data-status") === "ok");
+  check("Betaflight page has no console errors", betaflightErrors.length === 0, betaflightErrors.join("\n"));
+  await betaflightPage.close();
+
+  const teacherPage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const teacherErrors = [];
+  teacherPage.on("pageerror", (error) => teacherErrors.push(error.stack ?? error.message));
+  teacherPage.on("console", (message) => {
+    if (message.type() === "error") teacherErrors.push(message.text());
+  });
+  await teacherPage.goto("http://127.0.0.1:4173/", { waitUntil: "networkidle" });
+  await teacherPage.getByRole("link", { name: "Преподаватель", exact: true }).click();
+  await teacherPage.getByRole("heading", { name: "Режим преподавателя", exact: true }).waitFor();
+  check("Teacher mode shows the current build and export", await teacherPage.locator("[data-teacher-current]").isVisible() && await teacherPage.getByRole("button", { name: /Скачать паспорт \.json/ }).isVisible());
+  check("Teacher mode offers a group assignment", await teacherPage.locator("[data-teacher-assignment]").isVisible() && (await teacherPage.locator(".teacher-assignment-text").textContent())?.includes("Задание: свободная сборка FPV-дрона"));
+  const studentPassport = JSON.stringify({
+    mode: "training",
+    modeLabel: "Тренировка",
+    elapsedMs: 120000,
+    elapsedLabel: "2:00",
+    mistakesTotal: 1,
+    generatedAt: "2026-12-23T10:00:00.000Z",
+    stack: { brand: "SpeedyBee", model: "F405 V4" },
+    progress: { flightReady: false, partsInstalled: 2, partsTotal: 24, wiresSoldered: 0, wiresTotal: 27 },
+  });
+  await teacherPage.getByLabel("JSON-паспорта учеников").setInputFiles({ name: "ivanov.json", mimeType: "application/json", buffer: Buffer.from(studentPassport) });
+  await teacherPage.waitForFunction(() => document.querySelector("[data-teacher-result-count]")?.getAttribute("data-teacher-result-count") === "1");
+  check("Teacher mode compares uploaded student passports", (await teacherPage.locator(".teacher-table").textContent())?.includes("ivanov") && (await teacherPage.locator(".teacher-group-facts").textContent())?.includes("1"));
+  await teacherPage.reload({ waitUntil: "networkidle" });
+  await teacherPage.getByRole("heading", { name: "Режим преподавателя", exact: true }).waitFor();
+  check("Teacher mode restores the group after reload", await teacherPage.locator("[data-teacher-result-count]").getAttribute("data-teacher-result-count") === "1" && (await teacherPage.locator(".teacher-table").textContent())?.includes("ivanov"));
+  await teacherPage.getByRole("button", { name: "Очистить группу" }).click();
+  check("Teacher mode clears the saved group", await teacherPage.locator("[data-teacher-result-count]").getAttribute("data-teacher-result-count") === "0" && await teacherPage.evaluate(() => localStorage.getItem("fpv-teacher-group")) === null);
+  check("Teacher page has no console errors", teacherErrors.length === 0, teacherErrors.join("\n"));
+  await teacherPage.close();
 
   const noWebglPage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   await noWebglPage.addInitScript(() => {

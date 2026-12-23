@@ -453,6 +453,24 @@ export function VtxModule({ powered }: { powered: boolean }) {
         <meshStandardMaterial color={antenna.visual.bodyColor ?? "#252c29"} roughness={0.62} />
       </mesh>
       </group>}
+      {powered && antennaInstalled && (
+        <group position={[0.35, 0.51 + antennaHeight, 0.22]} userData={{ antennaPattern: true }}>
+          <mesh rotation={[Math.PI / 2, 0, 0]} raycast={() => null}>
+            <torusGeometry args={[0.42, 0.025, 8, 40]} />
+            <meshBasicMaterial color="#7fd4c1" transparent opacity={0.55} depthWrite={false} />
+          </mesh>
+          <mesh rotation={[Math.PI / 2, 0, 0]} raycast={() => null}>
+            <torusGeometry args={[0.28, 0.018, 8, 32]} />
+            <meshBasicMaterial color="#7fd4c1" transparent opacity={0.35} depthWrite={false} />
+          </mesh>
+        </group>
+      )}
+      {powered && !antennaInstalled && (
+        <mesh position={[0.35, 0.5 + antennaHeight, 0.22]} raycast={() => null} userData={{ vtxOverheat: true }}>
+          <sphereGeometry args={[0.18, 16, 12]} />
+          <meshBasicMaterial color="#f1a08e" transparent opacity={0.35} depthWrite={false} />
+        </mesh>
+      )}
       <mesh position={[-0.48, 0.04, 0]} castShadow>
         <boxGeometry args={[0.16, 0.2, 0.54]} />
         <meshStandardMaterial color="#d6d4c5" roughness={0.5} />

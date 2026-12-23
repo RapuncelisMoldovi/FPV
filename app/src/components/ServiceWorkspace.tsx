@@ -1,14 +1,28 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
-import { SERVICE_CASES, getServiceCase } from "../config/service-cases";
+import { SERVICE_CASES } from "../config/service-cases";
+import { getEquipmentOption } from "../config/drone-equipment";
+import { getFlightStack } from "../config/flight-stacks";
+import { getBuildDiagnosticSummary } from "../../../features/free-assembly/service-diagnostics.js";
+import { useFreeAssemblyStore } from "../store/free-assembly-store";
+import { useStackStore } from "../store/stack-store";
 import { InlineFeedback } from "./InlineFeedback";
 import { Check, TriangleAlert, Waves } from "./icons";
 import type { WiringFeedback } from "../store/free-assembly-store";
 
 export function ServiceWorkspace() {
+  const assembly = useFreeAssemblyStore((state) => state.assembly);
+  const equipment = useFreeAssemblyStore((state) => state.equipment);
+  const selectedStackId = useStackStore((state) => state.selectedStackId);
+  const stack = getFlightStack(selectedStackId);
+  const battery = getEquipmentOption("battery", equipment.battery);
+  const motors = getEquipmentOption("motors", equipment.motors);
+  const buildContext = `${stack.brand} ${stack.model} · ${battery.shortName} · ${motors.shortName}`;
+  const buildSummary = useMemo(() => getBuildDiagnosticSummary(assembly, buildContext), [assembly, buildContext]);
+  const cases = useMemo(() => buildSummary.case ? [...SERVICE_CASES, buildSummary.case] : SERVICE_CASES, [buildSummary.case]);
   const [caseId, setCaseId] = useState(SERVICE_CASES[0]!.id);
-  const activeCase = getServiceCase(caseId) ?? SERVICE_CASES[0]!;
+  const activeCase = cases.find((item) => item.id === caseId) ?? cases[0]!;
   const [revealed, setRevealed] = useState<string[]>([]);
   const [selectedDiagnosis, setSelectedDiagnosis] = useState<string | null>(null);
   const [rejectedDiagnoses, setRejectedDiagnoses] = useState<string[]>([]);
@@ -43,8 +57,8 @@ export function ServiceWorkspace() {
     focusCaseHeading();
   };
   const nextCase = () => {
-    const index = SERVICE_CASES.findIndex((item) => item.id === caseId);
-    const next = SERVICE_CASES[(index + 1) % SERVICE_CASES.length]!;
+    const index = cases.findIndex((item) => item.id === caseId);
+    const next = cases[(index + 1) % cases.length]!;
     setCaseId(next.id);
     resetCase();
     focusCaseHeading();
@@ -73,24 +87,49 @@ export function ServiceWorkspace() {
       <header className="quiz-workspace-heading">
         <div className="lesson-code">СЕРВИСНЫЙ БОКС · ДИАГНОСТИКА</div>
         <h1 id="service-workspace-title" tabIndex={-1}>Сервисный бокс</h1>
-        <p>Четыре случая из мастерской. Выбирайте проверки, читайте показания и ставьте диагноз до того, как менять детали.</p>
+        <p>Девять случаев из мастерской и разбор текущей сборки. Выбирайте проверки, читайте показания и ставьте диагноз до того, как менять детали.</p>
       </header>
+
+      <section className="service-build-context" aria-labelledby="service-build-title" data-build-case={buildSummary.case?.id ?? ""}>
+        <div className="panel-heading">
+          <h2 id="service-build-title">{buildSummary.title}</h2>
+          <span className="mono-label">{stack.brand} {stack.model} · {battery.shortName}</span>
+        </div>
+        <p>{buildSummary.summary}</p>
+        {buildSummary.issues.length > 0 && (
+          <ul className="service-build-issues">
+            {buildSummary.issues.map((issue) => <li key={issue}>{issue}</li>)}
+          </ul>
+        )}
+        {buildSummary.case && (
+          <Button
+            className="secondary-action"
+            onClick={() => chooseCase(buildSummary.case!.id)}
+            disabled={caseId === buildSummary.case.id}
+            data-service-build-case
+          >
+            {caseId === buildSummary.case.id ? "Случай из сборки открыт" : "Разобрать текущую сборку"}
+          </Button>
+        )}
+      </section>
 
       <section className="service-case-picker" aria-labelledby="service-cases-title">
         <h2 id="service-cases-title">Случаи</h2>
         <div className="service-case-list" role="group" aria-label="Диагностические случаи">
-          {SERVICE_CASES.map((item) => (
+          {cases.map((item) => (
             <Button
               key={item.id}
               className="service-case-button"
               aria-pressed={caseId === item.id}
               data-service-case={item.id}
+              data-service-source={item.source ?? "manual"}
               onClick={() => chooseCase(item.id)}
             >
               <span className="service-case-copy">
                 <strong>{item.title}</strong>
                 <small>{item.context}</small>
               </span>
+              {item.source === "build" && <span className="service-case-source">Из сборки</span>}
               {solvedCases.includes(item.id) && <span className="service-case-solved">Решён</span>}
             </Button>
           ))}
