@@ -195,7 +195,7 @@ export function WiringPanel() {
             />
           </div>
           <p className="wire-scene-hint"><Cable size={14} /> Наведите на площадку в сцене, чтобы прочитать маркировку, и кликните её.</p>
-          <Button className="primary-action solder-wire-action" onClick={solderSelectedWire} disabled={selectedSoldered} data-variant="solid">
+          <Button className="primary-action solder-wire-action" onClick={solderSelectedWire} disabled={selectedSoldered} data-variant="accent">
             <Flame size={18} /> {selectedSoldered ? "Провод припаян" : `Припаять ${selectedWire.signal}`}
           </Button>
         </div>

@@ -981,6 +981,7 @@ export function FreeDroneScene({ camera }: { camera: CameraPreset }) {
           {wiringBenchReady && (
             <Toggle
               className="scene-plate-toggle"
+              data-variant="accent"
               pressed={solderFocus}
               onPressedChange={() => {
                 if (!solderFocus) useComponentStore.getState().selectComponent(null);

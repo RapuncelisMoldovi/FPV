@@ -100,7 +100,7 @@ export function AssemblySummary() {
         <div className="confirm-actions">
           <AlertDialogClose className="secondary-action">Вернуться к дрону</AlertDialogClose>
           {/* Not a Close: closing here would mark the new build's summary as dismissed. */}
-          <Button className="secondary-action confirm-primary" onClick={startAssembly} data-agent-confirm="Начать новую сборку и сбросить результаты текущей" data-variant="solid">Собрать ещё раз</Button>
+          <Button className="secondary-action confirm-primary" onClick={startAssembly} data-agent-confirm="Начать новую сборку и сбросить результаты текущей" data-variant="accent">Собрать ещё раз</Button>
         </div>
       </AlertDialogContent>
     </AlertDialog>

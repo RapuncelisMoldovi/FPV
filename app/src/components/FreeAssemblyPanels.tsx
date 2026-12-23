@@ -533,7 +533,7 @@ export function PreflightPanel() {
       </p>
       <Button
         className={assembly.poweredOn ? "primary-action power-off" : "primary-action"}
-        data-variant={assembly.poweredOn ? "destructive" : "solid"}
+        data-variant={assembly.poweredOn ? "destructive" : "accent"}
         onClick={togglePower}
         disabled={propellersOn || (!benchReady && !assembly.poweredOn)}
       >

@@ -149,8 +149,42 @@ try {
   check("Training mode is chosen by default", await page.locator(".assembly-mode-option[data-mode='training'] [data-slot='radio']").getAttribute("aria-checked") === "true");
   check("Setup summary reflects selected equipment", (await page.locator(".equipment-summary").textContent())?.includes("Caddx Ratel 2") && (await page.locator(".equipment-summary").textContent())?.includes("iFlight Nazgul5 V3"));
   check("No equipment setup desktop overflow", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  const accentStart = page.getByRole("button", { name: "Начать сборку", exact: true });
+  check("Primary action uses the bright accent button", await accentStart.evaluate((button) => {
+    const style = getComputedStyle(button);
+    return button.getAttribute("data-variant") === "accent"
+      && style.backgroundColor === "rgb(182, 242, 74)"
+      && style.color === "rgb(12, 20, 8)"
+      && style.borderTopColor === "rgb(182, 242, 74)";
+  }));
+  await accentStart.hover();
+  await page.waitForTimeout(150);
+  check("Accent button hover lightens the fill", await accentStart.evaluate((button) => getComputedStyle(button).backgroundColor === "rgb(200, 248, 115)"));
+  await accentStart.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await page.waitForTimeout(150);
+  check("Accent button focus ring is visible", await accentStart.evaluate((button) => {
+    const style = getComputedStyle(button);
+    return button.matches(":focus-visible") && style.outlineStyle === "solid" && style.outlineWidth === "2px" && style.outlineColor === "rgb(217, 255, 143)";
+  }));
+  const accentBox = await accentStart.boundingBox();
+  await page.mouse.move(accentBox.x + accentBox.width / 2, accentBox.y + accentBox.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(150);
+  check("Accent button active state darkens the fill", await accentStart.evaluate((button) => getComputedStyle(button).backgroundColor === "rgb(158, 219, 53)"));
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
+  await accentStart.evaluate((button) => button.setAttribute("data-pending", ""));
+  await page.waitForTimeout(150);
+  check("Accent button pending state stays readable", await accentStart.evaluate((button) => {
+    const style = getComputedStyle(button);
+    return style.backgroundColor === "rgb(148, 196, 61)" && style.filter === "none" && style.cursor === "progress";
+  }));
+  await accentStart.evaluate((button) => button.removeAttribute("data-pending"));
+  await page.waitForTimeout(150);
   await page.screenshot({ path: path.join(artifacts, "19-equipment-setup.png"), fullPage: true });
-  await page.getByRole("button", { name: "Начать сборку", exact: true }).click();
+  await accentStart.click();
   await page.getByRole("heading", { name: "Свободная сборка FPV-дрона" }).waitFor();
   await page.locator(".free-drone-scene .scene-poster.ready").waitFor();
   check("Workbench heading receives focus after starting a build", await page.evaluate(() => document.activeElement?.id === "free-assembly-title"));
@@ -1381,6 +1415,10 @@ try {
   await servicePage.getByRole("link", { name: "Сервис", exact: true }).click();
   await servicePage.getByRole("heading", { name: "Сервисный бокс", exact: true }).waitFor();
   check("Service box offers four diagnostic cases", await servicePage.locator(".service-case-button").count() === 4 && await servicePage.getByRole("heading", { name: "Нет изображения", exact: true }).isVisible());
+  check("Accent button has a readable disabled state", await servicePage.locator("[data-service-diagnose]").evaluate((button) => {
+    const style = getComputedStyle(button);
+    return button.disabled && button.getAttribute("data-variant") === "accent" && style.backgroundColor === "rgb(44, 56, 23)" && style.opacity === "1" && style.cursor === "not-allowed";
+  }));
   await servicePage.getByRole("button", { name: "Осмотреть антенну и разъём VTX", exact: true }).click();
   check("Service test reveals a reading", (await servicePage.locator(".service-observation").textContent())?.includes("Антенна прикручена"));
   await servicePage.getByRole("radio", { name: "Антенна VTX не подключена", exact: true }).click();

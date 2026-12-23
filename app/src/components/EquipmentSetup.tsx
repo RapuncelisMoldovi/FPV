@@ -154,7 +154,7 @@ export function EquipmentSetup() {
             </RadioGroup>
             <p id="assembly-mode-hint" className="assembly-mode-hint">Режим нельзя сменить посреди сборки: только вернувшись к комплектации.</p>
           </fieldset>
-          <Button className="primary-action equipment-start" onClick={startAssembly} data-variant="solid">
+          <Button className="primary-action equipment-start" onClick={startAssembly} data-variant="accent">
             <Wrench size={18} /> Начать сборку
           </Button>
         </aside>

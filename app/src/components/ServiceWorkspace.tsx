@@ -171,7 +171,7 @@ export function ServiceWorkspace() {
             className="contact-button"
             onClick={submitDiagnosis}
             disabled={!selectedDiagnosis || solved}
-            data-variant="solid"
+            data-variant="accent"
             data-service-diagnose
           >
             Поставить диагноз

@@ -295,7 +295,7 @@ export function ComponentQuiz({ stackId, topics, onTopicsChange }: ComponentQuiz
               )}
             </div>
           )}
-          <Button className="contact-button" onClick={() => startQuiz(null)} disabled={availableQuestions.length === 0} data-variant="solid">
+          <Button className="contact-button" onClick={() => startQuiz(null)} disabled={availableQuestions.length === 0} data-variant="accent">
             <ListChecks size={18} /> Начать самопроверку
           </Button>
           {mistakeTopics.length > 0 && (
@@ -307,7 +307,7 @@ export function ComponentQuiz({ stackId, topics, onTopicsChange }: ComponentQuiz
       ) : questions.length === 0 || !question ? (
         <div className="quiz-intro">
           <p>По выбранным темам вопросов не найдено. Сбросьте фильтр или выберите другой стек.</p>
-          <Button className="contact-button" onClick={chooseAnotherTest} data-variant="solid">
+          <Button className="contact-button" onClick={chooseAnotherTest} data-variant="accent">
             <ListChecks size={18} /> Показать все вопросы
           </Button>
         </div>
@@ -330,7 +330,7 @@ export function ComponentQuiz({ stackId, topics, onTopicsChange }: ComponentQuiz
               </ul>
             </div>
           )}
-          <Button className="contact-button" onClick={restart} data-variant="solid">
+          <Button className="contact-button" onClick={restart} data-variant="accent">
             <RotateCcw size={18} /> Пройти ещё раз
           </Button>
           <Button className="secondary-action quiz-another" onClick={chooseAnotherTest}>
@@ -381,7 +381,7 @@ export function ComponentQuiz({ stackId, topics, onTopicsChange }: ComponentQuiz
           )}
 
           {answered && (
-            <Button className="contact-button quiz-next" onClick={next} data-variant="solid">
+            <Button className="contact-button quiz-next" onClick={next} data-variant="accent">
               {lastQuestion ? "Показать результат" : "Следующий вопрос"} <ArrowRight size={18} />
             </Button>
           )}

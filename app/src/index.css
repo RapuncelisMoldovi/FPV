@@ -73,6 +73,14 @@
   --ui-ring: var(--ui-ring-border);
   --accent: var(--ui-primary);
   --accent-hover: var(--ui-foreground);
+  --accent-bright: #b6f24a;
+  --accent-bright-hover: #c8f873;
+  --accent-bright-active: #9edb35;
+  --accent-bright-foreground: #0c1408;
+  --accent-bright-ring: #d9ff8f;
+  --accent-bright-pending: #94c43d;
+  --accent-bright-disabled: #2c3817;
+  --accent-bright-disabled-foreground: var(--ui-muted-foreground);
   --radius: var(--ui-radius);
 
   /* Glyphs ui-sdk draws itself (checkbox, list item, trigger arrows): Phosphor Regular, as in components/icons.ts. */

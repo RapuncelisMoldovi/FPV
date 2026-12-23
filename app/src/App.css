@@ -283,6 +283,47 @@ kbd { color: var(--ui-muted-foreground); font-family: var(--ui-font-mono); }
 .primary-action, .contact-button { width: 100%; margin-top: calc(var(--ui-spacing) * 4); }
 .primary-action.power-off { border-color: var(--ui-destructive); }
 
+:is([data-slot="button"], [data-slot="toggle"])[data-variant="accent"] {
+  border-color: var(--accent-bright);
+  background: var(--accent-bright);
+  color: var(--accent-bright-foreground);
+  transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out, box-shadow 120ms ease-out;
+}
+:is([data-slot="button"], [data-slot="toggle"])[data-variant="accent"]:hover:not([data-disabled]):not([data-pending]):not([data-pressed]) {
+  border-color: var(--accent-bright-hover);
+  background: var(--accent-bright-hover);
+}
+:is([data-slot="button"], [data-slot="toggle"])[data-variant="accent"]:active:not([data-disabled]):not([data-pending]) {
+  border-color: var(--accent-bright-active);
+  background: var(--accent-bright-active);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+:is([data-slot="button"], [data-slot="toggle"])[data-variant="accent"][data-pressed] {
+  border-color: var(--accent-bright-active);
+  background: var(--accent-bright-active);
+  color: var(--accent-bright-foreground);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+:is([data-slot="button"], [data-slot="toggle"])[data-variant="accent"]:focus-visible {
+  outline: 2px solid var(--accent-bright-ring);
+  outline-offset: 3px;
+}
+:is([data-slot="button"], [data-slot="toggle"])[data-variant="accent"][data-pending] {
+  border-color: var(--accent-bright-pending);
+  background: var(--accent-bright-pending);
+  color: var(--accent-bright-foreground);
+  filter: none;
+  cursor: progress;
+}
+:is([data-slot="button"], [data-slot="toggle"])[data-variant="accent"][data-disabled] {
+  border-color: var(--accent-bright-disabled);
+  background: var(--accent-bright-disabled);
+  color: var(--accent-bright-disabled-foreground);
+  filter: none;
+  opacity: 1;
+  cursor: not-allowed;
+}
+
 .hint-button {
   width: 100%;
   min-height: 44px;
